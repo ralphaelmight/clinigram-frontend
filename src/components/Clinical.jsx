@@ -130,8 +130,8 @@ function Overlay({ title, onClose, children }) {
   return (
     <div data-fm-modal className="app-no-print" onClick={onClose}
       style={{ position: "fixed", inset: 0, background: "rgba(26,26,46,0.5)", zIndex: 70, display: "flex", alignItems: "flex-end" }}>
-      <div onClick={(e) => e.stopPropagation()}
-        style={{ background: SURFACE, width: "100%", maxHeight: "94vh", overflowY: "auto", borderRadius: "24px 24px 0 0", padding: "0 20px calc(32px + env(safe-area-inset-bottom, 0px))", overscrollBehaviorY: "contain" }}>
+      <div onClick={(e) => e.stopPropagation()} className="fm-overlay-panel"
+        style={{ background: SURFACE, width: "100%", overflowY: "auto", borderRadius: "24px 24px 0 0", padding: "0 20px calc(32px + env(safe-area-inset-bottom, 0px))", overscrollBehaviorY: "contain" }}>
         {/* Sticky header so the Close button stays reachable however far the form scrolls. */}
         <div style={{ position: "sticky", top: 0, zIndex: 3, background: SURFACE, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0 12px", marginBottom: 6, boxShadow: `0 1px 0 ${HAIRLINE}` }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: INK }}>{title}</div>

@@ -414,25 +414,26 @@ function Sheet({ title, onClose, children, onBack }) {
         className="fm-sheet"
         onClick={(e) => e.stopPropagation()}
         style={{
-          background: SURFACE, width: "100%", maxHeight: "88vh",
+          background: SURFACE, width: "100%",
           overflowY: "auto", overflowX: "hidden",
-          borderRadius: "24px 24px 0 0", padding: "16px 20px calc(32px + env(safe-area-inset-bottom, 0px))",
+          borderRadius: "24px 24px 0 0", padding: "0 20px calc(32px + env(safe-area-inset-bottom, 0px))",
           animation: "slideUp 0.22s ease-out", boxShadow: "0 -8px 32px rgba(26,26,46,0.12)",
           overscrollBehaviorY: "contain",
         }}
       >
-        <div {...swipe}>
+        {/* Pinned to the top of the panel, so Close stays reachable however far the content scrolls. */}
+        <div {...swipe} style={{ ...swipe.style, position: "sticky", top: 0, zIndex: 3, background: SURFACE, margin: "0 -20px 4px", padding: "16px 20px 12px" }}>
         <div style={{ width: 36, height: 4, background: SUBTLE, borderRadius: 4, margin: "0 auto 16px" }} />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             {onBack && (
-              <button onClick={onBack} style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 7, cursor: "pointer" }}>
+              <button onClick={onBack} aria-label="Back" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 7, cursor: "pointer", flexShrink: 0 }}>
                 <ArrowLeft size={16} color={MUTE} />
               </button>
             )}
-            <div style={{ fontSize: 17, fontWeight: 700, color: INK, letterSpacing: "-0.015em" }}>{title}</div>
+            <div style={{ fontSize: 17, fontWeight: 700, color: INK, letterSpacing: "-0.015em", minWidth: 0 }}>{title}</div>
           </div>
-          <button onClick={onClose} style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 7, cursor: "pointer" }}>
+          <button onClick={onClose} aria-label="Close" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 9, cursor: "pointer", flexShrink: 0, display: "flex" }}>
             <X size={18} color={MUTE} />
           </button>
         </div>
@@ -3569,6 +3570,12 @@ export default function App() {
         .fm-fab { bottom: calc(92px + env(safe-area-inset-bottom, 0px)) !important; }
         /* Sheet: full-width drawer on phone */
         .fm-sheet { width: 100% !important; max-width: 100% !important; }
+        /* Pop-up panel heights. "dvh" is the part of a phone screen really visible; plain "vh"
+           ignores the browser's bars and can push the top of a panel off screen (the first line of
+           each is for older browsers). The 64px keeps the top, with its Close button, below the
+           phone's status bar and the location warning strip. */
+        .fm-sheet { max-height: 88vh; max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 64px)); }
+        .fm-overlay-panel { max-height: 88vh; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 64px); }
 
         @media (min-width: 768px) {
           .fm-app-layout { align-items: stretch; }
