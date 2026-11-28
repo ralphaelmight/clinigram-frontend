@@ -8,9 +8,9 @@ import {
   UserCog, Power, RotateCcw, History,
   FileText, Activity, CalendarClock, PackagePlus, Printer,
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
-  Type, Contrast, LayoutList
+  Type, Contrast, LayoutList, Camera
 } from "lucide-react";
-import { api, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
+import { api, getToken, setToken, postForBlob, postFormJson, noteSignedOut, checkSignIn } from "./api";
 import { watchPresence, watchUse } from "./lib/presence";
 import { getA11y, setA11y, applyA11y } from "./utils/a11y.js";
 import { haptic } from "./lib/haptics";
@@ -2981,6 +2981,27 @@ function emptyTableRow() {
   return { parameter: "", unit: "", result: "", range: "" };
 }
 
+// Downscale + re-encode to JPEG before upload: keeps big phone photos under the
+// API's size limit, cuts cost/latency, and re-encodes HEIC from the photo library.
+function downscaleImage(file, maxEdge = 1600, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("process")), "image/jpeg", quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("open")); };
+    img.src = url;
+  });
+}
+const isValidISODate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !Number.isNaN(Date.parse(s));
+
 function LabReportSheet({ onClose }) {
   const [reportType, setReportType] = useState("Finding");
   const [investigation, setInvestigation] = useState("");
@@ -3002,8 +3023,61 @@ function LabReportSheet({ onClose }) {
   const [urineCulture, setUrineCulture] = useState("Culture yielded no bacteria growth after incubation at 37°C for 24hrs.");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [scanThumb, setScanThumb] = useState("");
+  const [scanned, setScanned] = useState(false);
 
   const resolvedInvestigation = investigation === "Other" ? customInvestigation : investigation;
+
+  // Prefill the form from a scanned external result (staff still review before generating).
+  const applyExtract = (d) => {
+    if (!d || typeof d !== "object") return;
+    const rt = d.reportType === "Table" ? "Table" : "Finding";
+    setReportType(rt);
+    setInvestigation(d.investigation ? "Other" : "");
+    setCustomInvestigation(d.investigation || "");
+    if (d.sample) setSample(d.sample);
+    if (d.patient && typeof d.patient === "object") {
+      setPatient((p) => ({
+        name: d.patient.name || "",
+        gender: d.patient.gender === "Male" || d.patient.gender === "Female" ? d.patient.gender : p.gender,
+        age: d.patient.age || "", mrn: d.patient.mrn || "", regNo: d.patient.regNo || "", diagnosis: d.patient.diagnosis || "",
+      }));
+    }
+    setMeta((m) => ({
+      ...m,
+      regDate: isValidISODate(d.regDate) ? d.regDate : m.regDate,
+      reportDate: isValidISODate(d.reportDate) ? d.reportDate : m.reportDate,
+    }));
+    if (rt === "Finding") setFinding(d.finding || "");
+    if (rt === "Table") {
+      const rws = Array.isArray(d.rows) ? d.rows : [];
+      setRows(rws.length ? rws.map((r) => ({ parameter: r.parameter || "", unit: r.unit || "", result: r.result || "", range: r.range || "" })) : [emptyTableRow()]);
+    }
+  };
+
+  const onScan = async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = ""; // allow re-picking the same file
+    if (!f) return;
+    setScanning(true); setError("");
+    let blob;
+    try { blob = await downscaleImage(f); }
+    catch { setScanning(false); setError("Couldn't process that image. Try a screenshot, or a JPEG/PNG."); return; }
+    try {
+      const fd = new FormData();
+      fd.append("image", blob, "scan.jpg");
+      const data = await postFormJson("/api/documents/lab-report/extract", fd);
+      setScanThumb((prev) => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(blob); });
+      applyExtract(data);
+      setScanned(true);
+      haptic();
+    } catch (err) {
+      setError(err.message || "Couldn't read the image. Fill the form in by hand.");
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const updateRow = (i, field, val) => {
     setRows((prev) => prev.map((r, idx) => idx === i ? { ...r, [field]: val } : r));
@@ -3090,6 +3164,20 @@ function LabReportSheet({ onClose }) {
 
   return (
     <Sheet title="Lab Report Generator" onClose={onClose}>
+      {/* Scan an external result → auto-fills the form below for review */}
+      <label style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: scanning ? SURFACE : "#EAF8F8", color: TEAL, border: `1px dashed ${TEAL}`, borderRadius: 12, padding: "12px", marginBottom: 6, cursor: scanning ? "default" : "pointer", fontWeight: 700, fontSize: 13.5 }}>
+        {scanning ? <><Spinner /> Reading the result…</> : <><Camera size={16} /> {scanned ? "Scan a different result" : "Scan / upload an external result"}</>}
+        <input type="file" accept="image/*" disabled={scanning} onChange={onScan} style={{ display: "none" }} />
+      </label>
+      {scanned ? (
+        <div style={{ display: "flex", gap: 10, alignItems: "flex-start", background: "#FFF6E9", border: "1px solid #F3D9A6", borderRadius: 12, padding: 10, margin: "8px 0 14px" }}>
+          {scanThumb && <img src={scanThumb} alt="Scanned result" style={{ width: 54, height: 54, objectFit: "cover", borderRadius: 8, flexShrink: 0 }} />}
+          <div style={{ fontSize: 11.5, color: "#92610b", fontWeight: 600, lineHeight: 1.45 }}>Auto-filled from the scan. <b>Check every value against the photo</b> — including gender — before you generate.</div>
+        </div>
+      ) : (
+        <div style={{ fontSize: 11, color: FAINT, marginBottom: 14, textAlign: "center" }}>Take a photo or pick a screenshot — it fills the form below for you to check.</div>
+      )}
+
       {/* Report type tabs */}
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
         {["Finding", "Table", "M/C/S"].map((t) => (

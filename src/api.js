@@ -111,6 +111,24 @@ export const api = {
   del: (path) => request("DELETE", path),
 };
 
+// Multipart POST (file upload) returning JSON. No Content-Type header so the
+// browser sets the multipart boundary itself.
+export async function postFormJson(path, formData) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE_URL}${path}`, { method: "POST", headers, body: formData });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* empty body */ }
+  if (!res.ok) {
+    noteSignedOut(data, token);
+    const err = new Error((data && data.error) || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 export async function postForBlob(path, body) {
   const headers = { "Content-Type": "application/json" };
   const token = getToken();
