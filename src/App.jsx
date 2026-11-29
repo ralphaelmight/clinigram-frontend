@@ -633,17 +633,17 @@ const NAV_ITEMS = [
 
 function BottomNav({ tab, setTab }) {
   return (
-    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, paddingLeft: "0.75rem", paddingRight: "0.75rem" }}>
-      <nav style={{ background: SURFACE, borderRadius: 26, padding: "5px 12px calc(6px + env(safe-area-inset-bottom, 0px))", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
+    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: "calc(0.6rem + env(safe-area-inset-bottom) / 2)", left: "50%", transform: "translateX(-50%)", width: "calc(100% - 1.5rem)", zIndex: 40 }}>
+      <nav style={{ background: SURFACE, borderRadius: 26, padding: "8px 12px 10px", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
       {NAV_ITEMS.map((it) => {
         const active = tab === it.id;
         const Icon = it.icon;
         return (
-          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, cursor: "pointer", color: active ? RED : FAINT, flex: 1, padding: "2px 0", fontFamily: "inherit", position: "relative" }}>
-            <span style={{ width: 38, height: 38, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: SURFACE, boxShadow: active ? SHADOW_INSET : SHADOW_SOFT, transition: "box-shadow 0.18s ease" }}>
-              <Icon size={19} strokeWidth={active ? 2.4 : 2} />
+          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: active ? RED : FAINT, flex: 1, padding: "4px 0", fontFamily: "inherit", position: "relative" }}>
+            <span style={{ width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", background: SURFACE, boxShadow: active ? SHADOW_INSET : SHADOW_SOFT, transition: "box-shadow 0.18s ease" }}>
+              <Icon size={21} strokeWidth={active ? 2.4 : 2} />
             </span>
-            <span style={{ fontSize: 10, fontWeight: active ? 700 : 500 }}>{it.label}</span>
+            <span style={{ fontSize: 10.5, fontWeight: active ? 700 : 500 }}>{it.label}</span>
             {active && <span style={{ position: "absolute", bottom: -2, width: 5, height: 5, borderRadius: "50%", background: TEAL }} />}
           </button>
         );
@@ -3912,6 +3912,7 @@ export default function App() {
           overflow-y: auto;
           -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain;
+          padding-bottom: calc(7rem + env(safe-area-inset-bottom) / 2);
         }
 
         /* Sticky header — pins to top of its scroll viewport */
