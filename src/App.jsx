@@ -407,6 +407,11 @@ function FAB({ onClick, label = "Add" }) {
 
 function Sheet({ title, onClose, children, onBack }) {
   const swipe = useSheetSwipe(onClose);
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, []);
   return (
     <div
       data-fm-modal
@@ -420,6 +425,7 @@ function Sheet({ title, onClose, children, onBack }) {
         onClick={(e) => e.stopPropagation()}
         style={{
           background: SURFACE, width: "100%",
+          maxHeight: "90dvh",
           overflowY: "auto", overflowX: "hidden",
           borderRadius: "24px 24px 0 0", padding: "0 20px calc(32px + env(safe-area-inset-bottom, 0px))",
           animation: "slideUp 0.22s ease-out", boxShadow: "0 -8px 32px rgba(26,26,46,0.12)",
@@ -3905,6 +3911,8 @@ export default function App() {
           overflow-y: auto;
           -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain;
+          /* Ensure content isn't hidden behind the fixed bottom nav pill */
+          padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
         }
 
         /* Sticky header — pins to top of its scroll viewport */
