@@ -3911,8 +3911,6 @@ export default function App() {
           overflow-y: auto;
           -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain;
-          /* Ensure content isn't hidden behind the fixed bottom nav pill */
-          padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
         }
 
         /* Sticky header — pins to top of its scroll viewport */
