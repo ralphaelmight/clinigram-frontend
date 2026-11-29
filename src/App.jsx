@@ -633,7 +633,7 @@ const NAV_ITEMS = [
 
 function BottomNav({ tab, setTab }) {
   return (
-    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: "calc(0.6rem + env(safe-area-inset-bottom) / 2)", left: "50%", transform: "translateX(-50%)", width: "calc(100% - 1.5rem)", zIndex: 40 }}>
+    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: "env(safe-area-inset-bottom, 0px)", left: "50%", transform: "translateX(-50%)", width: "calc(100% - 1.5rem)", zIndex: 40 }}>
       <nav style={{ background: SURFACE, borderRadius: 26, padding: "8px 12px 10px", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
       {NAV_ITEMS.map((it) => {
         const active = tab === it.id;
@@ -3912,7 +3912,7 @@ export default function App() {
           overflow-y: auto;
           -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain;
-          padding-bottom: calc(7rem + env(safe-area-inset-bottom) / 2);
+          padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
         }
 
         /* Sticky header — pins to top of its scroll viewport */
