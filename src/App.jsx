@@ -634,16 +634,16 @@ const NAV_ITEMS = [
 function BottomNav({ tab, setTab }) {
   return (
     <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, paddingLeft: "0.75rem", paddingRight: "0.75rem" }}>
-      <nav style={{ background: SURFACE, borderRadius: 26, padding: "8px 12px calc(10px + env(safe-area-inset-bottom, 0px))", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
+      <nav style={{ background: SURFACE, borderRadius: 26, padding: "5px 12px calc(6px + env(safe-area-inset-bottom, 0px))", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
       {NAV_ITEMS.map((it) => {
         const active = tab === it.id;
         const Icon = it.icon;
         return (
-          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: active ? RED : FAINT, flex: 1, padding: "4px 0", fontFamily: "inherit", position: "relative" }}>
-            <span style={{ width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", background: SURFACE, boxShadow: active ? SHADOW_INSET : SHADOW_SOFT, transition: "box-shadow 0.18s ease" }}>
-              <Icon size={21} strokeWidth={active ? 2.4 : 2} />
+          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, cursor: "pointer", color: active ? RED : FAINT, flex: 1, padding: "2px 0", fontFamily: "inherit", position: "relative" }}>
+            <span style={{ width: 38, height: 38, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: SURFACE, boxShadow: active ? SHADOW_INSET : SHADOW_SOFT, transition: "box-shadow 0.18s ease" }}>
+              <Icon size={19} strokeWidth={active ? 2.4 : 2} />
             </span>
-            <span style={{ fontSize: 10.5, fontWeight: active ? 700 : 500 }}>{it.label}</span>
+            <span style={{ fontSize: 10, fontWeight: active ? 700 : 500 }}>{it.label}</span>
             {active && <span style={{ position: "absolute", bottom: -2, width: 5, height: 5, borderRadius: "50%", background: TEAL }} />}
           </button>
         );
@@ -1923,7 +1923,7 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
   const [activeVisitId, setActiveVisitId] = useState(null);
 
   return (
-    <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+    <div style={{ padding: "0 16px calc(128px + env(safe-area-inset-bottom, 0px))" }}>
       {showLabReport && <LabReportSheet onClose={() => setShowLabReport(false)} />}
       {showMedicalReport && <MedicalReportSheet onClose={() => setShowMedicalReport(false)} />}
       {showPriceList && <PriceListViewSheet services={servicesCol?.data || []} onClose={() => setShowPriceList(false)} />}
@@ -1947,6 +1947,17 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         <Stat icon={<Package size={15} color={TEAL} />} color={TEAL} label="Low stock" value={lowStock.length} sub="items need reorder" />
       </div>
 
+      <div style={{ fontSize: 14, fontWeight: 700, color: RED, marginBottom: 8 }}>Quick actions</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />
+        <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />
+      </div>
+      {/* Small view-only tiles — grid sized for up to five across */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginTop: 10, marginBottom: 14 }}>
+        <QuickAction small icon={<Tag size={16} />} label="Price list" onClick={() => { haptic(); setShowPriceList(true); }} tone="ink" />
+        <QuickAction small icon={<Users size={16} />} label="Staff roster" onClick={() => { haptic(); setShowRoster(true); }} tone="ink" />
+      </div>
+
       <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
 
       {activeVisitId && (
@@ -1961,16 +1972,6 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         />
       )}
 
-      <div style={{ fontSize: 14, fontWeight: 700, color: RED, marginBottom: 8 }}>Quick actions</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />
-        <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />
-      </div>
-      {/* Small view-only tiles — grid sized for up to five across */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginTop: 10 }}>
-        <QuickAction small icon={<Tag size={16} />} label="Price list" onClick={() => { haptic(); setShowPriceList(true); }} tone="ink" />
-        <QuickAction small icon={<Users size={16} />} label="Staff roster" onClick={() => { haptic(); setShowRoster(true); }} tone="ink" />
-      </div>
     </div>
   );
 }
