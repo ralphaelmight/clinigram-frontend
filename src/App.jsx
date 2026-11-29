@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   LayoutDashboard, Package, Wallet, Users, FileBarChart, Plus, X,
   Search, AlertTriangle, TrendingUp, TrendingDown, Trash2,
-  ChevronRight, Pill, Stethoscope, BedDouble, FlaskConical, Receipt,
+  ChevronRight, ChevronLeft, Pill, Stethoscope, BedDouble, FlaskConical, Receipt,
   CalendarDays, Save, Settings, Lock, ShieldCheck, Download,
   ScrollText, Eraser, KeyRound, ArrowLeft, UserPlus, LogOut,
   UserCog, Power, RotateCcw, History,
@@ -60,6 +60,8 @@ const SERVICE_CATEGORIES = ["Consultation", "Folder Opening", "Procedure", "Inve
 const UNITS = ["tablets", "vials", "bottles", "packs", "boxes", "units", "ampoules", "sachets"];
 const ROLE_OPTIONS = ["Admin", "Pharmacist", "Front Desk", "Accounts", "Lab Scientist", "Nurse", "Doctor", "Paramedic", "HR", "Other"];
 const isAdminTier = (role) => role === "Admin" || role === "Super Admin";
+// The Matron is a nurse who has also been given the duty roster to look after.
+const canEditRoster = (u) => isAdminTier(u.role) || (u.role === "Nurse" && !!u.is_matron);
 // Duty roster: shifts, and weekdays keyed to JS Date.getDay() (0=Sun), shown Mon-first.
 const WEEKDAYS = [
   { n: 1, label: "Mon" }, { n: 2, label: "Tue" }, { n: 3, label: "Wed" },
@@ -154,8 +156,11 @@ function useApiCollection(endpoint, { enabled = true } = {}) {
     return r;
   };
 
+  // The list address may end in "?location_id=...", which doesn't belong on one record's address.
+  const itemUrl = (id) => `${endpoint.split("?")[0]}/${id}`;
+
   const update = async (id, body) => {
-    const r = await api.put(`${endpoint}/${id}`, body);
+    const r = await api.put(itemUrl(id), body);
     showSaved();
     setData((prev) => prev.map((item) => (item.id === id ? { ...item, ...r } : item)));
     refresh();
@@ -163,7 +168,7 @@ function useApiCollection(endpoint, { enabled = true } = {}) {
   };
 
   const remove = async (id) => {
-    const r = await api.del(`${endpoint}/${id}`);
+    const r = await api.del(itemUrl(id));
     // Optimistic: remove from local state immediately
     setData((prev) => prev.filter((item) => item.id !== id));
     refresh();
@@ -778,14 +783,19 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-function UserSelectScreen({ staffList, onPick }) {
+function UserSelectScreen({ staffList, branch, onPick }) {
   const active = staffList.filter((u) => u.active);
+  const [showRoster, setShowRoster] = useState(false);
   return (
     <div style={{ minHeight: "100dvh", background: RED, padding: "40px 20px" }}>
       <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}><ClinigramMark size={48} /></div>
       <div style={{ textAlign: "center", color: WHITE, fontWeight: 800, fontSize: 17, marginBottom: 2 }}>Who's on duty?</div>
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Select your name to sign in</div>
+      {showRoster && <PublicRosterSheet branch={branch} onClose={() => setShowRoster(false)} />}
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
+        <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "rgba(255,255,255,0.14)", color: WHITE, border: "1.5px solid rgba(255,255,255,0.7)", borderRadius: 14, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
+          <CalendarDays size={17} /> View duty roster
+        </button>
         {active.map((u) => (
           <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "12px 14px", marginBottom: 10, cursor: "pointer" }}>
             <Avatar name={u.name} role={u.role} />
@@ -945,7 +955,7 @@ function AuthGate({ onLogin }) {
   if (picked) {
     return <PinEntryScreen user={picked} onBack={() => setPicked(null)} onSuccess={onLogin} />;
   }
-  return <UserSelectScreen staffList={staffList} onPick={setPicked} />;
+  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} />;
 }
 
 /* ----------------------------- Manage Users (Admin) ----------------------------- */
@@ -1138,6 +1148,20 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
     finally { setBusy(false); }
   };
 
+  const [savingMatron, setSavingMatron] = useState(false);
+  const setMatron = async (u, matron) => {
+    if (savingMatron) return;
+    const current = users.find((x) => x.is_matron && x.id !== u.id && x.location_id === u.location_id);
+    if (matron && current && !window.confirm(`${current.name} is the Matron now. Make ${u.name} the Matron instead?`)) return;
+    setSavingMatron(true); setError("");
+    try {
+      await api.put(`/api/staff/${u.id}/matron`, { matron });
+      await staffCol.refresh();
+      showSaved(matron ? "Matron assigned" : "Matron removed");
+    } catch (e) { setError(e.message); }
+    finally { setSavingMatron(false); }
+  };
+
   const toggleActive = async (u) => {
     if (u.active && !window.confirm(`Deactivate "${u.name}"'s account? They'll be signed out straight away, and any unsaved work on their screen will be lost. You can reactivate the account later.`)) return;
     try { await update(u.id, { active: !u.active }); }
@@ -1180,6 +1204,13 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
         ) : (
           <>
             <PrimaryButton color={RED} onClick={save} disabled={busy}><Save size={16} /> Save changes</PrimaryButton>
+            {existing.role === "Nurse" && existing.active && (
+              <div style={{ marginTop: 12, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: WHITE, opacity: savingMatron ? 0.6 : 1 }}>
+                <ToggleRow label="Matron" sub="Can make and edit the duty roster" on={!!existing.is_matron} onChange={(v) => setMatron(existing, v)} />
+              </div>
+            )}
+            {/* Repeated here: the banner at the top may be off screen from the switch. */}
+            {existing.role === "Nurse" && <ErrorBanner message={error} />}
             <div style={{ fontSize: 12.5, fontWeight: 600, color: MUTE, margin: "16px 0 5px" }}>Reset their PIN</div>
             <div style={{ display: "flex", gap: 8 }}>
               <Input type="password" inputMode="numeric" maxLength={8} placeholder="New PIN" value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, "") })} />
@@ -1216,7 +1247,7 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
           <Avatar name={u.name} role={u.role} size={34} />
           <div style={{ textAlign: "left", flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 14 }}>{u.name}{u.id === currentUser.id ? " (you)" : ""}</div>
-            <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 2 }}><RoleBadge role={u.role} />{!u.active && <span style={{ fontSize: 10.5, color: FAINT, fontWeight: 600 }}>Inactive</span>}</div>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 2 }}><RoleBadge role={u.role} />{u.is_matron && <MatronBadge />}{!u.active && <span style={{ fontSize: 10.5, color: FAINT, fontWeight: 600 }}>Inactive</span>}</div>
           </div>
           <ChevronRight size={16} color={FAINT} />
         </button>
@@ -1433,7 +1464,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
 
   if (view === "manageUsers") return <ManageUsers staffCol={staffCol} currentUser={currentUser} onClose={onClose} locations={locations} />;
   if (view === "manageServices") return <ManageServices servicesCol={servicesCol} inventoryCol={inventoryCol} onClose={onClose} />;
-  if (view === "manageRoster") return <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={onClose} />;
+  if (view === "manageRoster" && canEditRoster(currentUser)) return <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={onClose} />;
 
   if (view === "manageBranches") {
     const addBranch = async () => {
@@ -1590,7 +1621,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       <SettingsRow icon={<KeyRound size={16} color={RED} />} label="Change my PIN" onClick={() => setView("pin")} />
       {isAdmin && <SettingsRow icon={<UserCog size={16} color={TEAL} />} label="Manage staff accounts" onClick={() => setView("manageUsers")} />}
       {isAdmin && <SettingsRow icon={<Tag size={16} color={TEAL} />} label="Manage price list" onClick={() => setView("manageServices")} />}
-      {isAdmin && <SettingsRow icon={<CalendarDays size={16} color={TEAL} />} label="Manage duty roster" onClick={() => setView("manageRoster")} />}
+      {canEditRoster(currentUser) && <SettingsRow icon={<CalendarDays size={16} color={TEAL} />} label="Manage duty roster" onClick={() => setView("manageRoster")} />}
       {currentUser.role === "Super Admin" && <SettingsRow icon={<LayoutDashboard size={16} color={TEAL} />} label="Manage branches" onClick={() => setView("manageBranches")} />}
       <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label="Privacy & NDPA notice" onClick={() => setView("privacy")} />
       {isAdmin && <SettingsRow icon={<ScrollText size={16} color={RED} />} label="Audit log" onClick={() => setView("audit")} />}
@@ -1697,6 +1728,7 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
   const [showMedicalReport, setShowMedicalReport] = useState(false);
   const [showPriceList, setShowPriceList] = useState(false);
   const [showRoster, setShowRoster] = useState(false);
+  const [editRoster, setEditRoster] = useState(false);
   const transactions = transactionsCol?.data || [];
   const todayTx = transactions.filter((t) => t.date === todayISO());
   const todayRevenue = todayTx.filter((t) => t.type === "revenue").reduce((s, t) => s + Number(t.amount), 0);
@@ -1711,7 +1743,8 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
       {showLabReport && <LabReportSheet onClose={() => setShowLabReport(false)} />}
       {showMedicalReport && <MedicalReportSheet onClose={() => setShowMedicalReport(false)} />}
       {showPriceList && <PriceListViewSheet services={servicesCol?.data || []} onClose={() => setShowPriceList(false)} />}
-      {showRoster && <StaffRosterViewSheet roster={rosterCol?.data || []} onClose={() => setShowRoster(false)} />}
+      {showRoster && !editRoster && <StaffRosterViewSheet rosterCol={rosterCol} onClose={() => setShowRoster(false)} onEdit={canEditRoster(currentUser) ? () => setEditRoster(true) : undefined} />}
+      {editRoster && canEditRoster(currentUser) && <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={() => { setEditRoster(false); setShowRoster(false); }} />}
       <TopBar title={`Good day, ${currentUser.name.split(" ")[0]}`} subtitle={`${currentUser.role} \u00b7 ${summary ? summary.label : ""}`} onSettings={onSettings} />
       <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 8 }}>
         {isAdmin
@@ -1821,24 +1854,113 @@ function PriceListViewSheet({ services = [], onClose }) {
   );
 }
 
-// Weekday selector shared by the roster view and editor. Today is marked with a dot.
-function WeekdayTabs({ day, setDay }) {
-  const today = new Date().getDay();
+/* ----------------------------- Duty roster (dates, week view, month view) ----------------------------- */
+
+// The roster is one weekly pattern that repeats. These put real dates on it. Dates are plain
+// "YYYY-MM-DD" text worked out in UTC, so a phone's own time zone can't move them by a day.
+const dateMs = (iso) => Date.parse(`${iso}T00:00:00Z`);
+const msDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+const addDays = (iso, n) => msDate(dateMs(iso) + n * 86400000);
+const weekdayOf = (iso) => new Date(dateMs(iso)).getUTCDay();
+const mondayOf = (iso) => addDays(iso, -((weekdayOf(iso) + 6) % 7));
+const monthStart = (iso) => `${iso.slice(0, 7)}-01`;
+const addMonths = (iso, n) => msDate(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1 + n, 1));
+const showDate = (iso, opts) => new Date(dateMs(iso)).toLocaleDateString("en-GB", { ...opts, timeZone: "UTC" });
+// The same day of the month in another month, or its last day if that month is shorter.
+function sameDayInMonth(iso, n) {
+  const first = addMonths(iso, n);
+  const last = addDays(addMonths(first, 1), -1);
+  const wanted = `${first.slice(0, 7)}-${iso.slice(8)}`;
+  return wanted > last ? last : wanted;
+}
+
+// Previous / next arrows with the period between them, and a way back to today.
+function PeriodNav({ label, onPrev, onNext, onToday, unit }) {
+  const arrow = { background: SURFACE, border: "none", borderRadius: 10, padding: 8, cursor: "pointer", display: "flex", boxShadow: SHADOW_SOFT };
   return (
-    <div className="no-scrollbar" style={{ display: "flex", gap: 4, marginBottom: 12, overflowX: "auto" }}>
-      {WEEKDAYS.map((w) => {
-        const active = w.n === day;
-        return (
-          <button key={w.n} onClick={() => setDay(w.n)} style={{
-            flex: "1 0 auto", minWidth: 40, padding: "7px 8px", borderRadius: 10, border: "none", cursor: "pointer",
-            fontFamily: "inherit", fontSize: 12, fontWeight: 700,
-            background: active ? RED : SURFACE, color: active ? WHITE : MUTE,
-            boxShadow: active ? "none" : SHADOW_SOFT,
-          }}>{w.label}{w.n === today ? " •" : ""}</button>
-        );
-      })}
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+      <button type="button" onClick={onPrev} aria-label={`Previous ${unit}`} style={arrow}><ChevronLeft size={16} color={MUTE} /></button>
+      <div style={{ flex: 1, textAlign: "center", fontSize: 13.5, fontWeight: 700, color: INK }}>{label}</div>
+      <button type="button" onClick={onToday} style={{ ...arrow, padding: "8px 10px", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700, color: TEAL }}>Today</button>
+      <button type="button" onClick={onNext} aria-label={`Next ${unit}`} style={arrow}><ChevronRight size={16} color={MUTE} /></button>
     </div>
   );
+}
+
+// One week of dated days, Monday first. Used by the roster view and editor. Today has a dot.
+function DateTabs({ date, setDate }) {
+  const today = todayISO();
+  const monday = mondayOf(date);
+  const sunday = addDays(monday, 6);
+  return (
+    <>
+      <PeriodNav
+        unit="week"
+        label={`${showDate(monday, { day: "numeric", month: "short" })} – ${showDate(sunday, { day: "numeric", month: "short", year: "numeric" })}`}
+        onPrev={() => setDate(addDays(date, -7))} onNext={() => setDate(addDays(date, 7))} onToday={() => setDate(today)}
+      />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, marginBottom: 12 }}>
+        {WEEKDAYS.map((w, i) => {
+          const d = addDays(monday, i);
+          const active = d === date;
+          return (
+            <button key={w.n} type="button" onClick={() => setDate(d)} aria-pressed={active} aria-label={showDate(d, { weekday: "long", day: "numeric", month: "long" })} style={{
+              minWidth: 0, padding: "6px 0", borderRadius: 10, border: "none", cursor: "pointer", fontFamily: "inherit",
+              display: "flex", flexDirection: "column", alignItems: "center", gap: 1,
+              background: active ? RED : SURFACE, color: active ? WHITE : MUTE,
+              boxShadow: active ? "none" : SHADOW_SOFT,
+            }}>
+              <span style={{ fontSize: 10.5, fontWeight: 700 }}>{w.label}</span>
+              <span style={{ fontSize: 15, fontWeight: 800, color: active ? WHITE : INK }}>{Number(d.slice(8))}</span>
+              <span style={{ width: 5, height: 5, borderRadius: "50%", background: d === today ? (active ? WHITE : RED) : "transparent" }} />
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+// A month at a glance: each date shows how many people are on duty. Tap one to see who.
+function MonthGrid({ roster, date, setDate }) {
+  const today = todayISO();
+  const first = monthStart(date);
+  const days = Number(addDays(addMonths(first, 1), -1).slice(8));
+  const blanks = (weekdayOf(first) + 6) % 7; // empty squares before the 1st, with Monday first
+  return (
+    <>
+      <PeriodNav
+        unit="month" label={showDate(first, { month: "long", year: "numeric" })}
+        onPrev={() => setDate(sameDayInMonth(date, -1))} onNext={() => setDate(sameDayInMonth(date, 1))} onToday={() => setDate(today)}
+      />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, marginBottom: 12 }}>
+        {WEEKDAYS.map((w) => <div key={w.n} style={{ textAlign: "center", fontSize: 10.5, fontWeight: 700, color: MUTE }}>{w.label}</div>)}
+        {Array.from({ length: blanks }, (_, i) => <div key={`blank-${i}`} />)}
+        {Array.from({ length: days }, (_, i) => {
+          const d = addDays(first, i);
+          const count = new Set(roster.filter((r) => r.weekday === weekdayOf(d)).map((r) => r.staff_id || r.staff_name)).size;
+          const active = d === date;
+          return (
+            <button key={d} type="button" onClick={() => setDate(d)} aria-pressed={active} aria-label={`${showDate(d, { weekday: "long", day: "numeric", month: "long" })}: ${count} on duty`} style={{
+              minWidth: 0, minHeight: 46, padding: "4px 0", borderRadius: 10, cursor: "pointer", fontFamily: "inherit",
+              display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between",
+              background: active ? RED : WHITE, border: `1.5px solid ${active ? RED : d === today ? RED : LINE}`,
+            }}>
+              <span style={{ fontSize: 13, fontWeight: 800, color: active ? WHITE : d === today ? RED : INK }}>{i + 1}</span>
+              <span style={{
+                fontSize: 10, fontWeight: 700, borderRadius: 999, padding: "1px 6px", visibility: count ? "visible" : "hidden",
+                background: active ? "rgba(255,255,255,0.25)" : "rgba(93,178,182,0.18)", color: active ? WHITE : "#2f7f83",
+              }}>{count}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function MatronBadge() {
+  return <span style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: TEAL, color: WHITE, flexShrink: 0 }}>Matron</span>;
 }
 
 // Format a Postgres TIME ("08:00:00") as "8:00am".
@@ -1866,28 +1988,42 @@ function dutyLabel(r) {
   return r.start_time ? `${fmtDutyTime(r.start_time)} – ${fmtDutyTime(r.end_time)}` : (r.shift || "");
 }
 
-function StaffRosterViewSheet({ roster = [], onClose }) {
-  const [day, setDay] = useState(new Date().getDay());
+// Week and month views of the roster. Time in/out is shown only to signed-in staff, and only for today.
+function RosterBrowser({ roster, showAttendance = false }) {
+  const [view, setView] = useState("week");
+  const [date, setDate] = useState(todayISO());
   const [attendance, setAttendance] = useState([]);
-  const isToday = day === new Date().getDay();
+  const isToday = date === todayISO();
+  const withAttendance = showAttendance && isToday;
   useEffect(() => {
-    if (!isToday) { setAttendance([]); return; }
+    if (!withAttendance) { setAttendance([]); return; }
     let live = true;
     api.get("/api/attendance/today").then((r) => { if (live) setAttendance(r || []); }).catch(() => {});
     return () => { live = false; };
-  }, [isToday]);
-  const dayRoster = roster.filter((r) => r.weekday === day).sort(byStart);
+  }, [withAttendance]);
+  const dayRoster = roster.filter((r) => r.weekday === weekdayOf(date)).sort(byStart);
   const att = (id) => attendance.find((a) => a.staff_id === id);
   return (
-    <Sheet title="Duty roster" onClose={onClose}>
-      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>Who is on duty{isToday ? ", with today's time in/out" : ""}. View only — admins edit it in Settings.</div>
-      <WeekdayTabs day={day} setDay={setDay} />
+    <>
+      <div style={{ display: "flex", gap: 4, background: SUBTLE, borderRadius: 12, padding: 4, marginBottom: 12 }}>
+        {[["week", "Week"], ["month", "Month"]].map(([key, label]) => (
+          <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key} style={{
+            flex: 1, padding: "8px 0", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700,
+            background: view === key ? WHITE : "transparent", color: view === key ? RED : MUTE,
+            boxShadow: view === key ? "0 1px 4px rgba(26,26,46,0.14)" : "none",
+          }}>{label}</button>
+        ))}
+      </div>
+      {view === "week" ? <DateTabs date={date} setDate={setDate} /> : <MonthGrid roster={roster} date={date} setDate={setDate} />}
+      <div style={{ fontSize: 13.5, fontWeight: 700, color: INK, marginBottom: 8 }}>
+        {showDate(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}{isToday ? " (today)" : ""}
+      </div>
       {dayRoster.length === 0
         ? <EmptyState icon={<Users size={36} />} text="No one on duty this day" />
         : dayRoster.map((r) => {
-          const a = isToday ? att(r.staff_id) : null;
+          const a = withAttendance ? att(r.staff_id) : null;
           const late = a && !a.logout_at ? minsLate(a.login_at, r.start_time) : null;
-          const status = !isToday ? null
+          const status = !withAttendance ? null
             : !a ? { label: "Not in yet", color: FAINT }
             : a.logout_at ? { label: `Out ${fmtClock(a.logout_at)}`, color: MUTE }
             : late != null && late > 0 ? { label: `In ${fmtClock(a.login_at)} · ${late}m late`, color: "#b45309" }
@@ -1896,7 +2032,10 @@ function StaffRosterViewSheet({ roster = [], onClose }) {
             <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "9px 12px", marginBottom: 7 }}>
               <Avatar name={r.staff_name} role={r.staff_role} size={32} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>{r.staff_name}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <span style={{ fontWeight: 700, fontSize: 13.5, color: INK }}>{r.staff_name}</span>
+                  {r.is_matron && <MatronBadge />}
+                </div>
                 <div style={{ fontSize: 11.5, color: FAINT, marginTop: 1 }}>{dutyLabel(r)}{r.note ? ` · ${r.note}` : ""}</div>
               </div>
               {status
@@ -1905,21 +2044,61 @@ function StaffRosterViewSheet({ roster = [], onClose }) {
             </div>
           );
         })}
+    </>
+  );
+}
+
+// The roster every signed-in staff member sees. Admins and the Matron also get an edit button.
+function StaffRosterViewSheet({ rosterCol, onClose, onEdit }) {
+  // Fetch afresh on opening, so changes made on another phone show up.
+  useEffect(() => { rosterCol?.refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Sheet title="Duty roster" onClose={onClose}>
+      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>The roster repeats every week. Today also shows time in/out.</div>
+      {onEdit && <GhostButton color={TEAL} onClick={onEdit}><CalendarClock size={14} /> Edit roster</GhostButton>}
+      <div style={{ height: onEdit ? 12 : 0 }} />
+      {rosterCol?.error && <ErrorBanner message={rosterCol.error} />}
+      <RosterBrowser roster={rosterCol?.data || []} showAttendance />
     </Sheet>
   );
 }
 
-// Admin editor for the weekly duty roster — assign staff with their duty hours per weekday.
+// The roster from the sign-in screen: look only, no PIN needed.
+function PublicRosterSheet({ branch, onClose }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const all = await api.get("/api/public/staff-roster");
+      setRows(all.filter((r) => !r.location_id || !branch || r.location_id === branch.id));
+    } catch (e) { setError(e.message); }
+  }, [branch]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <Sheet title="Duty roster" onClose={onClose}>
+      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>View only. The roster repeats every week.</div>
+      <ErrorBanner message={error} />
+      {error && <GhostButton color={TEAL} onClick={load}><RotateCcw size={14} /> Try again</GhostButton>}
+      {rows === null ? (!error && <SkeletonList count={3} />) : <RosterBrowser roster={rows} />}
+    </Sheet>
+  );
+}
+
+// Roster editor for Admins and the Matron — who is on duty, and their hours, each day of the week.
 function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
   const roster = rosterCol.data || [];
   const staff = (staffCol.data || []).filter((u) => u.active);
-  const [day, setDay] = useState(new Date().getDay());
+  const [date, setDate] = useState(todayISO());
+  const day = weekdayOf(date);
+  const dayName = showDate(date, { weekday: "long" });
   const [addStaff, setAddStaff] = useState("");
   const [startT, setStartT] = useState("08:00");
   const [endT, setEndT] = useState("17:00");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const dayRoster = roster.filter((r) => r.weekday === day).sort(byStart);
+  useEffect(() => { rosterCol.refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const add = async () => {
     if (!addStaff) { setError("Choose a staff member"); return; }
@@ -1931,14 +2110,14 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
-  const removeOne = async (id) => { try { await rosterCol.remove(id); } catch (e) { setError(e.message); } };
+  const removeOne = async (id) => { setError(""); try { await rosterCol.remove(id); } catch (e) { setError(e.message); } };
 
   return (
     <Sheet title="Manage duty roster" onClose={onClose}>
-      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>Set who works and their hours each day. The pattern repeats every week.</div>
-      <WeekdayTabs day={day} setDay={setDay} />
+      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>The roster repeats every week, so a change to one {dayName} changes every {dayName}.</div>
+      <DateTabs date={date} setDate={setDate} />
       <ErrorBanner message={error} />
-      {dayRoster.length === 0 && <div style={{ fontSize: 12.5, color: FAINT, padding: "2px 2px 8px" }}>No one on duty on {WEEKDAYS.find((w) => w.n === day)?.label}.</div>}
+      {dayRoster.length === 0 && <div style={{ fontSize: 12.5, color: FAINT, padding: "2px 2px 8px" }}>No one on duty on {dayName}s.</div>}
       {dayRoster.map((r) => (
         <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "8px 10px 8px 12px", marginBottom: 7 }}>
           <Avatar name={r.staff_name} role={r.staff_role} size={30} />
@@ -1946,11 +2125,11 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
             <div style={{ fontWeight: 700, fontSize: 13 }}>{r.staff_name}</div>
             <div style={{ fontSize: 11, color: FAINT }}>{dutyLabel(r)}</div>
           </div>
-          <button onClick={() => removeOne(r.id)} aria-label="Remove" style={{ background: `${RED}12`, color: RED, border: "none", borderRadius: 9, padding: 6, cursor: "pointer", display: "flex" }}><X size={15} /></button>
+          <TapButton onClick={() => removeOne(r.id)} aria-label={`Remove ${r.staff_name}`} style={{ background: `${RED}12`, color: RED, border: "none", borderRadius: 9, padding: 6, cursor: "pointer", display: "flex" }}><X size={15} /></TapButton>
         </div>
       ))}
       <div style={{ marginTop: 6, padding: 12, background: "#F7F9FA", borderRadius: 12, border: `1px solid ${LINE}` }}>
-        <div style={{ fontSize: 12.5, fontWeight: 700, color: INK, marginBottom: 8 }}>Add to {WEEKDAYS.find((w) => w.n === day)?.label}</div>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: INK, marginBottom: 8 }}>Add to every {dayName}</div>
         <select value={addStaff} onChange={(e) => setAddStaff(e.target.value)} style={{ ...inputStyle, marginBottom: 8 }}>
           <option value="">Select staff{"…"}</option>
           {staff.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role})</option>)}
@@ -2089,17 +2268,17 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
 
   return (
     <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
-      <TopBar title="Stock" subtitle={inventoryCol.loaded ? `${inventory.length} items tracked` : "Loading..."}>
-        <div style={{ display: "flex", background: LINE, borderRadius: 12, padding: 3, gap: 2 }}>
+      <TopBar title="Stock" subtitle={inventoryCol.loaded ? `${inventory.length} items tracked` : "Loading..."} />
+      <div style={{ marginTop: 12 }}>
+        <div style={{ display: "flex", background: LINE, borderRadius: 12, padding: 3, gap: 2, marginBottom: 8 }}>
           <TabBtn id="pharmacy" label="Pharmacy" count={pharmacyCount} />
           <TabBtn id="consumables" label="Consumables" count={consumablesCount} />
         </div>
-        <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, marginBottom: 4, alignItems: "center" }}>
           <div style={{ flex: 1 }}><SearchBar value={query} onChange={setQuery} placeholder={`Search ${tab === "pharmacy" ? "pharmacy" : "consumables"}...`} /></div>
           <button onClick={() => setShowRestockHistory(true)} style={{ background: "#F2F3F4", color: MUTE, border: "none", borderRadius: 12, padding: "11px 14px", fontWeight: 700, fontSize: 13.5, cursor: "pointer", flexShrink: 0 }}><PackagePlus size={15} /></button>
         </div>
-      </TopBar>
-      <div style={{ marginTop: 12 }}>
+
         {expiring.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><CalendarClock size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED }}>Expiring soon</div></div>
@@ -3400,7 +3579,11 @@ export default function App() {
   useEffect(() => {
     if (!currentUser?.id) return;
     const check = () => {
-      if (document.visibilityState === "visible") checkSignIn().catch(() => { /* offline: try later */ });
+      if (document.visibilityState !== "visible") return;
+      checkSignIn().then((me) => {
+        if (typeof me?.is_matron !== "boolean") return;
+        setCurrentUser((prev) => (prev && prev.id === me.id && !!prev.is_matron !== me.is_matron ? { ...prev, is_matron: me.is_matron } : prev));
+      }).catch(() => { /* offline: try later */ });
     };
     const timer = setInterval(check, 30000);
     window.addEventListener("focus", check);
