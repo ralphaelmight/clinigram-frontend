@@ -8,7 +8,7 @@ import {
   UserCog, Power, RotateCcw, History,
   FileText, Activity, CalendarClock, PackagePlus, Printer,
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
-  Type, Contrast, LayoutList
+  Type, Contrast, LayoutList, Fingerprint
 } from "lucide-react";
 import { api, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
 import { watchPresence, watchUse } from "./lib/presence";
@@ -627,7 +627,7 @@ const NAV_ITEMS = [
 
 function BottomNav({ tab, setTab }) {
   return (
-    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, paddingLeft: "0.75rem", paddingRight: "0.75rem" }}>
+    <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, paddingLeft: "0.75rem", paddingRight: "0.75rem", paddingBottom: "env(safe-area-inset-bottom, 0px)", background: PAGE_BG }}>
       <nav style={{ background: SURFACE, borderRadius: 26, padding: "8px 12px 10px", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
       {NAV_ITEMS.map((it) => {
         const active = tab === it.id;
@@ -783,29 +783,134 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-function UserSelectScreen({ staffList, branch, onPick }) {
+/* ── Biometric helpers ─────────────────────────────────────────────────────── */
+const BIO_KEY = (staffId) => `cg_bio_${staffId}`;
+
+async function isBiometricAvailable() {
+  try {
+    return !!(window.PublicKeyCredential &&
+      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch { return false; }
+}
+
+function getBioRecord(staffId) {
+  try { return JSON.parse(localStorage.getItem(BIO_KEY(staffId)) || "null"); } catch { return null; }
+}
+
+function b64ToUint8(b64) {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+function uint8ToB64(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)));
+}
+
+async function enrollBiometric(staffId, staffName) {
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge,
+      rp: { name: "Clinigram FM", id: window.location.hostname },
+      user: {
+        id: new TextEncoder().encode(staffId),
+        name: staffName,
+        displayName: staffName,
+      },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: {
+        authenticatorAttachment: "platform",
+        userVerification: "required",
+        residentKey: "preferred",
+      },
+      timeout: 60000,
+    },
+  });
+  const credId = uint8ToB64(cred.rawId);
+  const existing = getBioRecord(staffId) || {};
+  localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...existing, credId }));
+  return credId;
+}
+
+async function triggerBiometric(staffId) {
+  const rec = getBioRecord(staffId);
+  if (!rec?.credId) throw new Error("No biometric enrolled");
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  await navigator.credentials.get({
+    publicKey: {
+      challenge,
+      allowCredentials: [{ type: "public-key", id: b64ToUint8(rec.credId) }],
+      userVerification: "required",
+      timeout: 60000,
+    },
+  });
+  return rec.token || null;
+}
+
+function saveBioToken(staffId, token) {
+  const rec = getBioRecord(staffId);
+  if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
+}
+
+function removeBioEnrollment(staffId) {
+  localStorage.removeItem(BIO_KEY(staffId));
+}
+/* ─────────────────────────────────────────────────────────────────────────── */
+
+function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
   const active = staffList.filter((u) => u.active);
   const [showRoster, setShowRoster] = useState(false);
+  const [bioUser, setBioUser] = useState(null);
+  const [bioError, setBioError] = useState("");
+
+  const handleBioTap = async (u, e) => {
+    e.stopPropagation();
+    haptic();
+    setBioUser(u.id);
+    setBioError("");
+    try {
+      const token = await triggerBiometric(u.id);
+      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
+      await onBioLogin(u, token);
+    } catch (err) {
+      setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+    } finally {
+      setBioUser(null);
+    }
+  };
+
   return (
     <div style={{ minHeight: "100dvh", background: RED, padding: "40px 20px" }}>
       <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}><ClinigramMark size={48} /></div>
       <div style={{ textAlign: "center", color: WHITE, fontWeight: 800, fontSize: 17, marginBottom: 2 }}>Who's on duty?</div>
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Select your name to sign in</div>
       {showRoster && <PublicRosterSheet branch={branch} onClose={() => setShowRoster(false)} />}
+      {bioError && (
+        <div style={{ maxWidth: 360, margin: "-10px auto 12px", textAlign: "center", color: "rgba(255,255,255,0.95)", fontSize: 13, fontWeight: 600, background: "rgba(0,0,0,0.18)", borderRadius: 10, padding: "8px 14px" }}>
+          {bioError}
+        </div>
+      )}
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
         <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "rgba(255,255,255,0.14)", color: WHITE, border: "1.5px solid rgba(255,255,255,0.7)", borderRadius: 14, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
           <CalendarDays size={17} /> View duty roster
         </button>
-        {active.map((u) => (
-          <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "12px 14px", marginBottom: 10, cursor: "pointer" }}>
-            <Avatar name={u.name} role={u.role} />
-            <div style={{ textAlign: "left", flex: 1 }}>
-              <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>{u.name}</div>
-              <RoleBadge role={u.role} />
-            </div>
-            <ChevronRight size={17} color={FAINT} />
-          </button>
-        ))}
+        {active.map((u) => {
+          const hasBio = !!getBioRecord(u.id)?.credId;
+          return (
+            <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "12px 14px", marginBottom: 10, cursor: "pointer" }}>
+              <Avatar name={u.name} role={u.role} />
+              <div style={{ textAlign: "left", flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>{u.name}</div>
+                <RoleBadge role={u.role} />
+              </div>
+              {hasBio ? (
+                <button onClick={(e) => handleBioTap(u, e)} disabled={bioUser === u.id} style={{ background: RED, border: "none", borderRadius: 10, width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, opacity: bioUser === u.id ? 0.6 : 1 }}>
+                  <Fingerprint size={18} color={WHITE} />
+                </button>
+              ) : (
+                <ChevronRight size={17} color={FAINT} />
+              )}
+            </button>
+          );
+        })}
         {active.length === 0 && <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 13, marginTop: 20 }}>No active accounts. Ask an Admin to reactivate your account.</div>}
       </div>
     </div>
@@ -816,29 +921,42 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [enrollPrompt, setEnrollPrompt] = useState(false);
+  const [pendingUser, setPendingUser] = useState(null);
   const signingIn = useRef(false);
+
+  const hasBio = !!getBioRecord(user.id)?.credId;
+
+  useEffect(() => {
+    isBiometricAvailable().then(setBioAvailable);
+  }, []);
+
+  const getLocation = async () => {
+    if (user.role === "Super Admin") return { lat: null, lng: null };
+    try {
+      const pos = await new Promise((res, rej) =>
+        navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
+      );
+      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    } catch { return { lat: null, lng: null }; }
+  };
 
   const submit = async () => {
     if (signingIn.current) return;
     signingIn.current = true;
     setBusy(true); setError("");
     try {
-      let lat = null, lng = null;
-      if (user.role !== "Super Admin") {
-        try {
-          const pos = await new Promise((res, rej) =>
-            navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
-          );
-          lat = pos.coords.latitude;
-          lng = pos.coords.longitude;
-        } catch {
-          // Location denied or unavailable — server will reject if the branch requires it.
-        }
-      }
+      const { lat, lng } = await getLocation();
       const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
       setToken(r.token);
-      onSuccess(r.user);
+      saveBioToken(user.id, r.token);
+      if (bioAvailable && !hasBio) {
+        setPendingUser(r.user);
+        setEnrollPrompt(true);
+      } else {
+        onSuccess(r.user);
+      }
     } catch (e) {
       setError(e.message); setPin("");
     } finally {
@@ -847,6 +965,48 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
     }
   };
 
+  const triggerBio = async () => {
+    setBusy(true); setError("");
+    try {
+      const token = await triggerBiometric(user.id);
+      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
+      setToken(token);
+      const me = await checkSignIn();
+      saveBioToken(user.id, getToken());
+      onSuccess(me);
+    } catch (err) {
+      setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+      setBusy(false);
+    }
+  };
+
+  const doEnroll = async () => {
+    try {
+      await enrollBiometric(user.id, user.name);
+      saveBioToken(user.id, getToken());
+    } catch { /* user declined or not available — that's fine */ }
+    setEnrollPrompt(false);
+    onSuccess(pendingUser);
+  };
+
+  if (enrollPrompt) {
+    return (
+      <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+        <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
+          <div style={{ width: 60, height: 60, borderRadius: 18, background: "#FFF0EF", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 14px" }}>
+            <Fingerprint size={30} color={RED} />
+          </div>
+          <div style={{ fontWeight: 800, fontSize: 16, color: INK, marginBottom: 8 }}>Enable biometric login?</div>
+          <div style={{ fontSize: 13, color: MUTE, lineHeight: 1.5, marginBottom: 20 }}>
+            Sign in next time with Face ID or your fingerprint — no PIN needed.
+          </div>
+          <PrimaryButton onClick={doEnroll} color={RED}><Fingerprint size={15} /> Enable</PrimaryButton>
+          <GhostButton onClick={() => { setEnrollPrompt(false); onSuccess(pendingUser); }} style={{ marginTop: 10, width: "100%" }}>Not now</GhostButton>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, position: "relative" }}>
       <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center", position: "relative" }}>
@@ -854,12 +1014,17 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}><Avatar name={user.name} role={user.role} size={52} /></div>
         <div style={{ fontWeight: 800, fontSize: 16, color: INK }}>{user.name}</div>
         <div style={{ marginBottom: 16 }}><RoleBadge role={user.role} /></div>
-        <Input type="password" inputMode="numeric" maxLength={8} placeholder="Enter your PIN" value={pin} autoFocus
+        {hasBio && (
+          <button onClick={triggerBio} disabled={busy} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: RED, color: WHITE, border: "none", borderRadius: 12, padding: "13px 0", fontSize: 14.5, fontWeight: 700, cursor: "pointer", marginBottom: 16, opacity: busy ? 0.7 : 1 }}>
+            <Fingerprint size={18} /> Use Face ID / Fingerprint
+          </button>
+        )}
+        <Input type="password" inputMode="numeric" maxLength={8} placeholder="Enter your PIN" value={pin} autoFocus={!hasBio}
           onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
           style={{ textAlign: "center", fontSize: 20, letterSpacing: 6, marginBottom: 10 }} />
         {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
-        <PrimaryButton onClick={submit} color={RED} disabled={busy}><Lock size={15} /> {busy ? "Checking..." : "Sign in"}</PrimaryButton>
+        <PrimaryButton onClick={submit} color={RED} disabled={busy}><Lock size={15} /> {busy ? "Checking..." : "Sign in with PIN"}</PrimaryButton>
       </div>
     </div>
   );
@@ -952,10 +1117,23 @@ function AuthGate({ onLogin }) {
   if (staffList.length === 0) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
+  const handleBioLogin = async (u, token) => {
+    setToken(token);
+    try {
+      const me = await checkSignIn();
+      saveBioToken(u.id, getToken());
+      onLogin(me);
+    } catch (e) {
+      setToken(null);
+      removeBioEnrollment(u.id);
+      setPicked(u);
+    }
+  };
+
   if (picked) {
     return <PinEntryScreen user={picked} onBack={() => setPicked(null)} onSuccess={onLogin} />;
   }
-  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} />;
+  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} onBioLogin={handleBioLogin} />;
 }
 
 /* ----------------------------- Manage Users (Admin) ----------------------------- */
