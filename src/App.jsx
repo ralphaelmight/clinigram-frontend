@@ -62,6 +62,8 @@ const ROLE_OPTIONS = ["Admin", "Pharmacist", "Front Desk", "Accounts", "Lab Scie
 const isAdminTier = (role) => role === "Admin" || role === "Super Admin";
 // The Matron is a nurse who has also been given the duty roster to look after.
 const canEditRoster = (u) => isAdminTier(u.role) || (u.role === "Nurse" && !!u.is_matron);
+// Who may generate investigation results: clinical roles by default, plus nurses switched on per-account.
+const canGenerateResults = (u) => isAdminTier(u.role) || u.role === "Doctor" || u.role === "Lab Scientist" || (u.role === "Nurse" && !!u.can_generate_results);
 // Weekday column headings for the roster, Monday first (n matches Date.getDay(), 0=Sun).
 const WEEKDAYS = [
   { n: 1, label: "Mon" }, { n: 2, label: "Tue" }, { n: 3, label: "Wed" },
@@ -1345,6 +1347,17 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
     } catch (e) { setError(e.message); }
     finally { setSavingMatron(false); }
   };
+  const [savingResults, setSavingResults] = useState(false);
+  const setResultsAccess = async (u, enabled) => {
+    if (savingResults) return;
+    setSavingResults(true); setError("");
+    try {
+      await api.put(`/api/staff/${u.id}/results-access`, { enabled });
+      await staffCol.refresh();
+      showSaved(enabled ? "Investigation results enabled" : "Investigation results disabled");
+    } catch (e) { setError(e.message); }
+    finally { setSavingResults(false); }
+  };
 
   const toggleActive = async (u) => {
     if (u.active && !window.confirm(`Deactivate "${u.name}"'s account? They'll be signed out straight away, and any unsaved work on their screen will be lost. You can reactivate the account later.`)) return;
@@ -1391,6 +1404,11 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
             {existing.role === "Nurse" && existing.active && (
               <div style={{ marginTop: 12, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: WHITE, opacity: savingMatron ? 0.6 : 1 }}>
                 <ToggleRow label="Matron" sub="Can make and edit the duty roster" on={!!existing.is_matron} onChange={(v) => setMatron(existing, v)} />
+              </div>
+            )}
+            {existing.role === "Nurse" && existing.active && (
+              <div style={{ marginTop: 8, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: WHITE, opacity: savingResults ? 0.6 : 1 }}>
+                <ToggleRow label="Generate investigation results" sub="Can create lab/investigation reports on the letterhead" on={!!existing.can_generate_results} onChange={(v) => setResultsAccess(existing, v)} />
               </div>
             )}
             {/* Repeated here: the banner at the top may be off screen from the switch. */}
@@ -1949,7 +1967,7 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
 
       <div style={{ fontSize: 14, fontWeight: 700, color: RED, marginBottom: 8 }}>Quick actions</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-        <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />
+        {canGenerateResults(currentUser) && <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />}
         <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />
       </div>
       {/* Small view-only tiles — grid sized for up to five across */}
@@ -3825,7 +3843,11 @@ export default function App() {
       if (document.visibilityState !== "visible") return;
       checkSignIn().then((me) => {
         if (typeof me?.is_matron !== "boolean") return;
-        setCurrentUser((prev) => (prev && prev.id === me.id && !!prev.is_matron !== me.is_matron ? { ...prev, is_matron: me.is_matron } : prev));
+        setCurrentUser((prev) => {
+          if (!prev || prev.id !== me.id) return prev;
+          if (!!prev.is_matron === me.is_matron && !!prev.can_generate_results === !!me.can_generate_results) return prev;
+          return { ...prev, is_matron: me.is_matron, can_generate_results: !!me.can_generate_results };
+        });
       }).catch(() => { /* offline: try later */ });
     };
     const timer = setInterval(check, 30000);
