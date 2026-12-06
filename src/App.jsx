@@ -1614,6 +1614,91 @@ function ManageServices({ servicesCol, inventoryCol, onClose }) {
 
 /* ----------------------------- Settings ----------------------------- */
 
+// Convert an uploaded signature image to a base64 PNG with its white background removed.
+function signaturePngFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const s = Math.min(1, 500 / img.width);
+      const w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+      try {
+        const d = ctx.getImageData(0, 0, w, h), a = d.data;
+        for (let i = 0; i < a.length; i += 4) {
+          if (a[i] > 230 && a[i + 1] > 230 && a[i + 2] > 230) a[i + 3] = 0; // near-white → transparent
+        }
+        ctx.putImageData(d, 0, 0);
+      } catch (e) { /* leave as-is */ }
+      resolve(c.toDataURL("image/png").replace(/^data:image\/png;base64,/, ""));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't open that image. Try a screenshot or JPEG/PNG.")); };
+    img.src = url;
+  });
+}
+
+// Admin / Lab Scientist screen to set the lab-report signatory name, title and signature image.
+function ReportSignature({ onClose }) {
+  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [sigB64, setSigB64] = useState(null);
+  const [sigChanged, setSigChanged] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.get("/api/report-signature")
+      .then((d) => { setName(d.name || ""); setTitle(d.title || ""); setSigB64(d.signaturePng || null); })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoaded(true));
+  }, []);
+  const onPick = async (e) => {
+    const f = e.target.files && e.target.files[0]; e.target.value = "";
+    if (!f) return;
+    setError("");
+    try { setSigB64(await signaturePngFromFile(f)); setSigChanged(true); }
+    catch (err) { setError(err.message); }
+  };
+  const save = async () => {
+    if (!name.trim()) { setError("A signatory name is required."); return; }
+    setBusy(true); setError("");
+    try {
+      const body = { name, title };
+      if (sigChanged) body.signaturePng = sigB64; // base64, or null to clear
+      await api.put("/api/report-signature", body);
+      showSaved("Report signatory saved");
+      onClose();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Sheet title="Report signatory" onClose={onClose}>
+      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 12 }}>The name, title and signature printed at the foot of every investigation report. Change these if you switch to a different external lab.</div>
+      <ErrorBanner message={error} />
+      <Field label="Signatory name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Oluwaseun Adepoju" /></Field>
+      <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Medical Laboratory Scientist" /></Field>
+      <Field label="Signature">
+        {sigB64 ? (
+          <div style={{ border: `1px solid ${LINE}`, borderRadius: 12, padding: 10, background: WHITE, textAlign: "center" }}>
+            <img src={`data:image/png;base64,${sigB64}`} alt="Signature" style={{ maxWidth: "100%", maxHeight: 90 }} />
+            <div style={{ marginTop: 8 }}><GhostButton color={RED} onClick={() => { setSigB64(null); setSigChanged(true); }}><X size={14} /> Remove signature</GhostButton></div>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12.5, color: FAINT }}>No signature image — the report shows the name and title only.</div>
+        )}
+        <label style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "#EAF8F8", color: TEAL, border: `1px dashed ${TEAL}`, borderRadius: 12, padding: 11, marginTop: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}>
+          <Plus size={15} /> {sigB64 ? "Replace signature" : "Upload signature"}
+          <input type="file" accept="image/*" onChange={onPick} style={{ display: "none" }} />
+        </label>
+        <div style={{ fontSize: 11, color: FAINT, marginTop: 6 }}>A photo or scan on white paper works — the white background is removed automatically.</div>
+      </Field>
+      <PrimaryButton color={RED} onClick={save} disabled={busy || !loaded}><Save size={16} /> {busy ? "Saving…" : "Save"}</PrimaryButton>
+    </Sheet>
+  );
+}
+
 function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, onLocationsRefresh, servicesCol, inventoryCol, auditCol, onWipe, onLogout }) {
   const [view, setView] = useState("main");
   const [oldPin, setOldPin] = useState("");
@@ -1667,6 +1752,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
   if (view === "manageUsers") return <ManageUsers staffCol={staffCol} currentUser={currentUser} onClose={onClose} locations={locations} />;
   if (view === "manageServices") return <ManageServices servicesCol={servicesCol} inventoryCol={inventoryCol} onClose={onClose} />;
   if (view === "manageRoster" && canEditRoster(currentUser)) return <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={onClose} />;
+  if (view === "reportSignature" && (isAdminTier(currentUser.role) || currentUser.role === "Lab Scientist")) return <ReportSignature onClose={onClose} />;
 
   if (view === "manageBranches") {
     const addBranch = async () => {
@@ -1823,6 +1909,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       <SettingsRow icon={<KeyRound size={16} color={RED} />} label="Change my PIN" onClick={() => setView("pin")} />
       {isAdmin && <SettingsRow icon={<UserCog size={16} color={TEAL} />} label="Manage staff accounts" onClick={() => setView("manageUsers")} />}
       {isAdmin && <SettingsRow icon={<Tag size={16} color={TEAL} />} label="Manage price list" onClick={() => setView("manageServices")} />}
+      {(isAdmin || currentUser.role === "Lab Scientist") && <SettingsRow icon={<FileText size={16} color={TEAL} />} label="Report signatory" onClick={() => setView("reportSignature")} />}
       {canEditRoster(currentUser) && <SettingsRow icon={<CalendarDays size={16} color={TEAL} />} label="Manage duty roster" onClick={() => setView("manageRoster")} />}
       {currentUser.role === "Super Admin" && <SettingsRow icon={<LayoutDashboard size={16} color={TEAL} />} label="Manage branches" onClick={() => setView("manageBranches")} />}
       <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label="Privacy & NDPA notice" onClick={() => setView("privacy")} />
