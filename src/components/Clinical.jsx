@@ -728,9 +728,29 @@ export function WaitingRoom({ user, rows, error, onOpen }) {
   );
 }
 
+// The case note on its own, opened from the waiting room. Closing it goes back to the list.
+export function WaitingConsult({ visitId, user, inventory, onClose, onMutate }) {
+  const [visit, setVisit] = useState(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(async () => {
+    try { setVisit(await api.get(`/api/visits/${visitId}`)); }
+    catch (e) { setError(e.message); }
+  }, [visitId]);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  if (!visit) {
+    return (
+      <Overlay title="Consultation" onClose={onClose}>
+        {error ? <Err message={error} /> : <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>}
+      </Overlay>
+    );
+  }
+  return <ClinicalSection noteOnly onExit={onClose} visitId={visitId} visitOpen={visit.status === "open"} user={user} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />;
+}
+
 /* ----------------------------- Section shown inside a Visit ----------------------------- */
 
-export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory, visitMeds, onDispensed, autoStart }) {
+export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory, visitMeds, onDispensed, noteOnly, onExit }) {
   const role = user?.role;
   const [notes, setNotes] = useState(null);
   const [error, setError] = useState("");
@@ -749,16 +769,16 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
     catch (e) { setError(e.message); setNotes([]); }
   }, [visitId, role]);
   useEffect(() => { load(); }, [load]);
-  // Opened from the waiting room: go straight into the consultation, once, and only after the
+  // `noteOnly` (the waiting room): no visit screen, just the case note. Go straight into the consultation, once, and only after the
   // notes are in, so that a draft is continued rather than a second one started.
   const autoStarted = useRef(false);
   useEffect(() => {
-    if (!autoStart || autoStarted.current || notes === null || error) return;
+    if (!noteOnly || autoStarted.current || notes === null || error) return;
     if (!visitOpen || !WRITE_NOTE_ROLES.includes(role)) return;
     autoStarted.current = true;
     const draft = notes.find((n) => n.status === "draft" && n.doctor_id === user.id);
     setEditor({ note: draft || null });
-  }, [autoStart, notes, error, visitOpen, role, user?.id]);
+  }, [noteOnly, notes, error, visitOpen, role, user?.id]);
   // Snapshot context for the editor: allergies and last completed visit.
   useEffect(() => {
     if (!patientId || !canViewClinical(role)) return;
@@ -795,6 +815,17 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
   const canVitals = VITALS_ROLES.includes(role);
+  const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
+
+  if (noteOnly) {
+    if (editor) return noteEditor(onExit);
+    const why = error || (!visitOpen ? "This visit is closed, so new notes can't be added." : "");
+    return (
+      <Overlay title="Consultation" onClose={onExit}>
+        {why ? <Err message={why} /> : <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>}
+      </Overlay>
+    );
+  }
 
   return (
     <div style={{ background: WHITE, borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
@@ -835,7 +866,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
       {!visitOpen && canWrite && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 8 }}>This visit is closed, so new notes can't be added.</div>}
 
       {vitalsOpen && <VitalsSheet visitId={visitId} readings={readings} loadError={vitalsError} onClose={() => setVitalsOpen(false)} onSaved={loadVitals} />}
-      {editor && <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} onDispensed={onDispensed} onClose={() => { setEditor(null); load(); }} onSaved={load} />}
+      {editor && noteEditor(() => { setEditor(null); load(); })}
       {viewing && <NoteView visitId={visitId} note={viewing} readings={viewing.completed_at ? readings.filter((r) => new Date(r.recorded_at) <= new Date(viewing.completed_at)) : readings} user={user} onClose={() => setViewing(null)} />}
     </div>
   );

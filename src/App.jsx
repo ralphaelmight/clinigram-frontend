@@ -23,7 +23,7 @@ import InstallBanner from "./components/InstallBanner";
 import PullToRefresh from "./components/PullToRefresh";
 import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
-import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical } from "./components/Clinical.jsx";
+import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
 
 /* ----------------------------- brand tokens ----------------------------- */
 
@@ -2102,10 +2102,18 @@ function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, patients
       <div style={{ marginTop: 12 }}>
         <WaitingRoom user={currentUser} rows={waiting.rows} error={waiting.error} onOpen={(id, start) => setOpen({ id, start })} />
       </div>
-      {open && (
+      {open?.start && (
+        <WaitingConsult
+          visitId={open.id}
+          user={currentUser}
+          inventory={inventoryCol.data}
+          onClose={close}
+          onMutate={() => { visitsCol.refresh(); inventoryCol.refresh(); onMutate(); }}
+        />
+      )}
+      {open && !open.start && (
         <VisitDetailSheet
           visitId={open.id}
-          startConsult={open.start}
           inventory={inventoryCol.data}
           services={servicesCol.data}
           patients={patientsCol.data}
@@ -3170,7 +3178,7 @@ const VISIT_ITEM_TYPES = [
   { id: "investigation", label: "Investigation" },
 ];
 
-function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onMutate, currentUser, startConsult }) {
+function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onMutate, currentUser }) {
   const [visit, setVisit] = useState(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceError, setInvoiceError] = useState("");
@@ -3306,7 +3314,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
     <Sheet title={`Visit · ${visit.patient_name}`} onClose={onClose}>
       <div style={{ fontSize: 12, color: FAINT, marginBottom: 10 }}>HN {visit.hospital_number} · Opened {fmtDateTime(visit.opened_at)} by {visit.opened_by_name}</div>
 
-      <ClinicalSection autoStart={startConsult} visitId={visitId} visitOpen={visit.status === "open"} user={currentUser} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />
+      <ClinicalSection visitId={visitId} visitOpen={visit.status === "open"} user={currentUser} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />
 
       {visit.items.length > 0 && (
         <div style={{ marginBottom: 12 }}>
