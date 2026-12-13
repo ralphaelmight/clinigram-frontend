@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   LayoutDashboard, Package, Wallet, Users, FileBarChart, Plus, X,
   Search, AlertTriangle, TrendingUp, TrendingDown, Trash2,
-  ChevronRight, ChevronLeft, Pill, Stethoscope, BedDouble, FlaskConical, Receipt,
+  ChevronRight, ChevronLeft, Pill, Stethoscope, Armchair, BedDouble, FlaskConical, Receipt,
   CalendarDays, Save, Settings, Lock, ShieldCheck, Download,
   ScrollText, Eraser, KeyRound, ArrowLeft, UserPlus, LogOut,
   UserCog, Power, RotateCcw, History,
@@ -23,7 +23,7 @@ import InstallBanner from "./components/InstallBanner";
 import PullToRefresh from "./components/PullToRefresh";
 import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
-import { ClinicalSection, PatientClinicalHistory } from "./components/Clinical.jsx";
+import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical } from "./components/Clinical.jsx";
 
 /* ----------------------------- brand tokens ----------------------------- */
 
@@ -657,7 +657,10 @@ function BottomNav({ tab, setTab }) {
 
 /* ----------------------------- Sidebar (desktop/tablet) ----------------------------- */
 
-function Sidebar({ tab, setTab, currentUser, onSettings, onLogout }) {
+function Sidebar({ tab, setTab, currentUser, onSettings, onLogout, waitingCount }) {
+  const items = canViewClinical(currentUser?.role)
+    ? [NAV_ITEMS[0], { id: "waiting", icon: Armchair, label: "Waiting room", count: waitingCount }, ...NAV_ITEMS.slice(1)]
+    : NAV_ITEMS;
   return (
     <aside className="app-no-print fm-sidebar" style={{
       width: 256, flexShrink: 0, background: PAGE_BG, height: "100dvh", position: "sticky", top: 0,
@@ -686,7 +689,7 @@ function Sidebar({ tab, setTab, currentUser, onSettings, onLogout }) {
 
       {/* Nav items */}
       <nav style={{ flex: 1, padding: "12px 12px", overflowY: "auto" }}>
-        {NAV_ITEMS.map((it) => {
+        {items.map((it) => {
           const active = tab === it.id;
           const Icon = it.icon;
           return (
@@ -707,6 +710,7 @@ function Sidebar({ tab, setTab, currentUser, onSettings, onLogout }) {
                 <Icon size={17} strokeWidth={active ? 2.4 : 2} />
               </span>
               {it.label}
+              {it.count > 0 && <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 700, background: active ? WHITE : RED, color: active ? RED : WHITE, borderRadius: 999, padding: "1px 7px" }}>{it.count}</span>}
             </button>
           );
         })}
@@ -2010,7 +2014,7 @@ function AttendanceCard({ currentUser, roster = [] }) {
 
 /* ----------------------------- Dashboard ----------------------------- */
 
-function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transactionsCol, staffCol, rosterCol, locations = [], summary, setTab, onSettings, currentUser, onMutate }) {
+function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transactionsCol, staffCol, rosterCol, locations = [], summary, setTab, onSettings, currentUser, onMutate, showWaitingButton, waitingCount }) {
   const isAdmin = isAdminTier(currentUser.role);
   const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
   const [showLabReport, setShowLabReport] = useState(false);
@@ -2057,6 +2061,14 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         {canGenerateResults(currentUser) && <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />}
         <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />
       </div>
+      {showWaitingButton && (
+        <button className="neu-press" onClick={() => { haptic(); setTab("waiting"); }} style={{ width: "100%", marginTop: 10, background: SURFACE, border: "none", borderRadius: 999, padding: "10px 14px 10px 10px", display: "flex", alignItems: "center", gap: 10, cursor: "pointer", boxShadow: SHADOW_SOFT, fontFamily: "inherit" }}>
+          <span style={{ width: 34, height: 34, borderRadius: 999, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Armchair size={17} /></span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: INK }}>Waiting room</span>
+          {waitingCount > 0 && <span style={{ fontSize: 11.5, fontWeight: 700, background: RED, color: WHITE, borderRadius: 999, padding: "2px 9px", marginLeft: "auto" }}>{waitingCount} waiting</span>}
+          <ChevronRight size={17} color={FAINT} style={{ marginLeft: waitingCount > 0 ? 0 : "auto" }} />
+        </button>
+      )}
       {/* Small view-only tiles — grid sized for up to five across */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, marginTop: 10, marginBottom: 14 }}>
         <QuickAction small icon={<Tag size={16} />} label="Price list" onClick={() => { haptic(); setShowPriceList(true); }} tone="ink" />
@@ -2077,6 +2089,31 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         />
       )}
 
+    </div>
+  );
+}
+
+function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, patientsCol, currentUser, onMutate }) {
+  const [open, setOpen] = useState(null); // { id, start }
+  const close = () => { setOpen(null); visitsCol.refresh(); waiting.reload(); };
+  return (
+    <div style={{ padding: "0 16px calc(128px + env(safe-area-inset-bottom, 0px))" }}>
+      <TopBar title="Waiting room" subtitle="Today's patients awaiting consultation" />
+      <div style={{ marginTop: 12 }}>
+        <WaitingRoom user={currentUser} rows={waiting.rows} error={waiting.error} onOpen={(id, start) => setOpen({ id, start })} />
+      </div>
+      {open && (
+        <VisitDetailSheet
+          visitId={open.id}
+          startConsult={open.start}
+          inventory={inventoryCol.data}
+          services={servicesCol.data}
+          patients={patientsCol.data}
+          onClose={close}
+          onMutate={() => { visitsCol.refresh(); inventoryCol.refresh(); waiting.reload(); onMutate(); }}
+          currentUser={currentUser}
+        />
+      )}
     </div>
   );
 }
@@ -3133,7 +3170,7 @@ const VISIT_ITEM_TYPES = [
   { id: "investigation", label: "Investigation" },
 ];
 
-function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onMutate, currentUser }) {
+function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onMutate, currentUser, startConsult }) {
   const [visit, setVisit] = useState(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceError, setInvoiceError] = useState("");
@@ -3269,7 +3306,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
     <Sheet title={`Visit · ${visit.patient_name}`} onClose={onClose}>
       <div style={{ fontSize: 12, color: FAINT, marginBottom: 10 }}>HN {visit.hospital_number} · Opened {fmtDateTime(visit.opened_at)} by {visit.opened_by_name}</div>
 
-      <ClinicalSection visitId={visitId} visitOpen={visit.status === "open"} user={currentUser} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />
+      <ClinicalSection autoStart={startConsult} visitId={visitId} visitOpen={visit.status === "open"} user={currentUser} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />
 
       {visit.items.length > 0 && (
         <div style={{ marginBottom: 12 }}>
@@ -3992,6 +4029,7 @@ export default function App() {
   const rosterCol = useApiCollection(rosterEndpoint, { enabled: ready });
 
   const { summary: weekSummary, refresh: refreshSummary } = useSummary("week", 0, ready);
+  const waiting = useWaitingRoom(currentUser);
 
   const refreshAllAfterMutation = () => {
     inventoryCol.refresh(); transactionsCol.refresh(); reconciliationsCol.refresh(); refreshSummary();
@@ -4159,13 +4197,19 @@ export default function App() {
           currentUser={currentUser}
           onSettings={() => setShowSettings(true)}
           onLogout={handleLogout}
+          waitingCount={waiting.rows?.length}
         />}
 
         <div className="fm-main">
           {/* Tabs are mounted once and hidden with CSS — no unmount/remount on tab switch */}
           <div hidden={tab !== "dashboard"}>
-            <Dashboard inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} patientsCol={patientsCol} transactionsCol={transactionsCol} staffCol={staffCol} rosterCol={rosterCol} locations={locationsCol.data} summary={weekSummary} setTab={setTab} onSettings={() => setShowSettings(true)} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
+            <Dashboard inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} patientsCol={patientsCol} transactionsCol={transactionsCol} staffCol={staffCol} rosterCol={rosterCol} locations={locationsCol.data} summary={weekSummary} setTab={setTab} onSettings={() => setShowSettings(true)} currentUser={currentUser} onMutate={refreshAllAfterMutation} showWaitingButton={!isDesktop && canViewClinical(currentUser.role)} waitingCount={waiting.rows?.length} />
           </div>
+          {canViewClinical(currentUser.role) && (
+            <div hidden={tab !== "waiting"}>
+              <WaitingScreen waiting={waiting} inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} patientsCol={patientsCol} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
+            </div>
+          )}
           <div hidden={tab !== "inventory"}>
             <InventoryWithRefresh inventoryCol={inventoryCol} restocksCol={restocksCol} currentUser={currentUser} summary={weekSummary} onMutate={refreshAllAfterMutation} />
           </div>

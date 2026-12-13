@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { Stethoscope, Activity, FileText, Plus, Save, CheckCircle2, X, ChevronDown, ChevronUp, Lock, History, AlertTriangle, Pill } from "lucide-react";
 import { api } from "../api";
 import { useTapLock, Spinner } from "../lib/tapLock";
@@ -657,9 +657,80 @@ function NoteView({ visitId, note, readings = [], user, onClose }) {
   );
 }
 
+/* ----------------------------- Waiting room (Home screen) ----------------------------- */
+
+const waitedFor = (iso) => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  return mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`;
+};
+const clockTime = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+// Today's open visits that have no completed consultation. Read once for the whole app, so the
+// screen, the side menu and the Home button all show the same count.
+export function useWaitingRoom(user) {
+  const role = user?.role;
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    if (!canViewClinical(role)) return;
+    try { setRows(await api.get("/api/waiting-room")); setError(""); }
+    catch (e) { setError(`Couldn't load the waiting room: ${e.message}`); }
+  }, [role]);
+  useEffect(() => {
+    setRows(null); setError(""); // never show the last person's list
+    const read = () => { if (!document.hidden) reload(); };
+    read();
+    const timer = setInterval(read, 15000);
+    document.addEventListener("visibilitychange", read);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", read); };
+  }, [reload, user?.id]);
+
+  return { rows, error, reload };
+}
+
+// `onOpen(visitId, start)` shows the visit; `start` also opens the consultation.
+export function WaitingRoom({ user, rows, error, onOpen }) {
+  const role = user?.role;
+  if (!canViewClinical(role)) return null;
+  const canWrite = WRITE_NOTE_ROLES.includes(role);
+  return (
+    <div style={{ background: WHITE, borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+        <Stethoscope size={17} color={TEAL} />
+        <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>Waiting room</div>
+        {rows && <div style={{ marginLeft: "auto", fontSize: 11.5, color: FAINT }}>{rows.length} waiting</div>}
+      </div>
+      <Err message={error} />
+      {rows === null
+        ? !error && <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
+        : rows.length === 0 && <div style={{ fontSize: 13, color: FAINT }}>No patients waiting.</div>}
+      {(rows || []).map((r) => {
+        const mine = !!r.draft_doctor_id && r.draft_doctor_id === user.id;
+        const taken = !!r.draft_doctor_id && !mine;
+        const start = canWrite && !taken;
+        return (
+          <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderTop: `1px solid ${SUBTLE}` }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: INK }}>{r.patient_name}</div>
+              <div style={{ fontSize: 11.5, color: FAINT }}>{r.hospital_number ? `HN ${r.hospital_number}` : "Walk-in"} · waiting {waitedFor(r.opened_at)}</div>
+              <div style={{ fontSize: 11.5, fontWeight: 600, color: r.last_vitals_at ? TEAL : RED }}>
+                {r.last_vitals_at ? `Vitals taken ${clockTime(r.last_vitals_at)}` : "No vitals yet"}
+                {taken && <span style={{ color: MUTE }}> · With {r.draft_doctor_name || "another doctor"}</span>}
+                {mine && <span style={{ color: MUTE }}> · Your draft</span>}
+              </div>
+            </div>
+            <Btn small tone={start ? "red" : "plain"} onClick={() => onOpen(r.id, start)}>{start ? (mine ? "Continue" : "Start") : "Open"}</Btn>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /* ----------------------------- Section shown inside a Visit ----------------------------- */
 
-export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory, visitMeds, onDispensed }) {
+export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory, visitMeds, onDispensed, autoStart }) {
   const role = user?.role;
   const [notes, setNotes] = useState(null);
   const [error, setError] = useState("");
@@ -678,6 +749,16 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
     catch (e) { setError(e.message); setNotes([]); }
   }, [visitId, role]);
   useEffect(() => { load(); }, [load]);
+  // Opened from the waiting room: go straight into the consultation, once, and only after the
+  // notes are in, so that a draft is continued rather than a second one started.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || notes === null || error) return;
+    if (!visitOpen || !WRITE_NOTE_ROLES.includes(role)) return;
+    autoStarted.current = true;
+    const draft = notes.find((n) => n.status === "draft" && n.doctor_id === user.id);
+    setEditor({ note: draft || null });
+  }, [autoStart, notes, error, visitOpen, role, user?.id]);
   // Snapshot context for the editor: allergies and last completed visit.
   useEffect(() => {
     if (!patientId || !canViewClinical(role)) return;
