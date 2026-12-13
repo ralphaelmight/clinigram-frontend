@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { Stethoscope, Activity, FileText, Plus, Save, CheckCircle2, X, ChevronDown, ChevronUp, Lock, History, AlertTriangle, Pill } from "lucide-react";
 import { api } from "../api";
 import { useTapLock, Spinner } from "../lib/tapLock";
@@ -168,17 +168,19 @@ const VITAL_FIELDS = [
   ["weight_kg", "Weight (kg)"], ["height_cm", "Height (cm)"],
 ];
 
-function VitalsSheet({ visitId, onClose, onSaved }) {
+function VitalsSheet({ visitId, readings, loadError, onClose, onSaved }) {
   const [f, setF] = useState({});
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
   const any = VITAL_FIELDS.some(([k]) => String(f[k] ?? "").trim() !== "");
   const save = async () => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setSaved(false);
     try {
       await api.post(`/api/visits/${visitId}/vitals`, { ...f, notes });
-      onSaved(); onClose();
+      setF({}); setNotes(""); setSaved(true);
+      await onSaved();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -192,7 +194,25 @@ function VitalsSheet({ visitId, onClose, onSaved }) {
       </div>
       <Fld label="Notes (optional)"><Txt value={notes} onChange={setNotes} /></Fld>
       <Btn onClick={save} disabled={busy || !any} tone="teal"><Save size={16} /> {busy ? "Saving..." : "Save vitals"}</Btn>
+      {saved && <div role="status" style={{ fontSize: 12.5, color: TEAL, fontWeight: 600, marginTop: 8 }}>Vitals saved. Enter new readings above to add another.</div>}
+      <div style={{ marginTop: 14 }}>
+        <Err message={loadError} />
+        <VitalsList readings={readings} />
+      </div>
     </Overlay>
+  );
+}
+
+// Every entry for the visit, newest first, so earlier readings stay visible beside new ones.
+function VitalsList({ readings, signedAt }) {
+  if (!readings?.length) return null;
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ fontSize: 11.5, fontWeight: 700, color: MUTE, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>Recorded vitals ({readings.length})</div>
+      {readings.map((r) => (
+        <VitalsBar key={r.id} data={r} title={`${fmtDateTime(r.recorded_at)} · ${r.recorded_by || "Unknown"}${r.recorded_by_role ? ` (${r.recorded_by_role})` : ""}${signedAt && new Date(r.recorded_at) > new Date(signedAt) ? " · after signing" : ""}`} note={r.notes} />
+      ))}
+    </div>
   );
 }
 
@@ -240,7 +260,7 @@ const EXAM_FIELDS = [
 const EXAM_MORE = EXAM_FIELDS.slice(1); // everything after General — behind "+ Add"
 
 // Read-only vitals bar (nurse-recorded) shown above Subjective. Normal = green, abnormal = red.
-function VitalsBar({ data }) {
+function VitalsBar({ data, title = "Vitals · recorded by nurse", note }) {
   const d = data || {};
   const has = (v) => v !== undefined && v !== null && String(v) !== "";
   const items = [];
@@ -250,9 +270,10 @@ function VitalsBar({ data }) {
   if (has(d.blood_pressure_systolic)) items.push({ l: "BP", v: `${d.blood_pressure_systolic}/${d.blood_pressure_diastolic ?? ""}`, bad: isAbnormal("blood_pressure_systolic", d.blood_pressure_systolic) || isAbnormal("blood_pressure_diastolic", d.blood_pressure_diastolic), ruled: true });
   if (has(d.oxygen_saturation)) items.push({ l: "SpO₂", v: `${d.oxygen_saturation}%`, bad: isAbnormal("oxygen_saturation", d.oxygen_saturation), ruled: true });
   if (has(d.weight_kg)) items.push({ l: "Wt", v: `${d.weight_kg}kg`, bad: false, ruled: false });
+  if (has(d.height_cm)) items.push({ l: "Ht", v: `${d.height_cm}cm`, bad: false, ruled: false });
   return (
     <div style={{ background: WHITE, border: `1px solid ${HAIRLINE}`, borderRadius: 12, padding: "8px 10px", marginBottom: 10, boxShadow: SHADOW_SOFT }}>
-      <div style={{ fontSize: 9.5, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: items.length ? 6 : 0 }}>Vitals · recorded by nurse</div>
+      <div style={{ fontSize: 9.5, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: items.length ? 6 : 0 }}>{title}</div>
       {items.length === 0
         ? <div style={{ fontSize: 12, color: FAINT }}>None recorded for this visit yet.</div>
         : <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -262,6 +283,7 @@ function VitalsBar({ data }) {
               return <span key={i} style={{ fontSize: 11.5, fontWeight: 700, color, background: bg, borderRadius: 8, padding: "3px 8px" }}><span style={{ color: FAINT, fontWeight: 600 }}>{it.l} </span>{it.v}{it.bad ? " ▲" : ""}</span>;
             })}
           </div>}
+      {note && <div style={{ fontSize: 12, color: MUTE, marginTop: 6 }}>{note}</div>}
     </div>
   );
 }
@@ -340,7 +362,7 @@ function ChipRow({ options, onPick }) {
   );
 }
 
-function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVitals, inventory, visitMeds, onDispensed, onClose, onSaved }) {
+function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVitals, readings = [], vitalsError, inventory, visitMeds, onDispensed, onClose, onSaved }) {
   const [f, setF] = useState(() => (note ? { ...note } : {}));
   // Vitals are view-only here (the nurse records them), so the newest readings always win, on a
   // new consultation or a saved draft, including ones that arrive while it is open.
@@ -442,7 +464,8 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
     <Overlay title={noteId ? "Consultation (draft)" : "Consultation"} onClose={onClose}>
       <Err message={error} />
       <NoteSnapshot allergy={knownAllergy} lastVisit={lastVisit} />
-      <VitalsBar data={f} />
+      <Err message={vitalsError} />
+      {readings.length ? <VitalsList readings={readings} /> : <VitalsBar data={f} />}
 
       <SoapSection letter="S" title="Subjective">
         <Fld label="Chief complaint *"><Txt value={f.chief_complaint} onChange={set("chief_complaint")} rows={2} placeholder="Why the patient came in" /></Fld>
@@ -543,7 +566,7 @@ const VIEW_ROWS = [
   ["follow_up_instructions", "Follow-up instructions"], ["doctor_private_notes", "Private notes"],
 ];
 
-function NoteView({ visitId, note, user, onClose }) {
+function NoteView({ visitId, note, readings = [], user, onClose }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [addenda, setAddenda] = useState([]);
@@ -588,7 +611,8 @@ function NoteView({ visitId, note, user, onClose }) {
         </div>
       )}
       <Err message={error} />
-      {vitals.length > 0 && (
+      <VitalsList readings={readings} signedAt={note.completed_at} />
+      {!readings.length && vitals.length > 0 && (
         <div style={{ background: WHITE, borderRadius: 14, padding: 12, marginBottom: 10, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
           {vitals.map(([k, label]) => (
             <div key={k} style={{ fontSize: 13 }}><span style={{ color: FAINT }}>{label}: </span><b style={isAbnormal(k, note[k]) ? ABN : undefined}>{note[k]}{isAbnormal(k, note[k]) ? " \u25b2" : ""}</b></div>
@@ -642,10 +666,11 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   const [editor, setEditor] = useState(null); // {note?}
   const [viewing, setViewing] = useState(null);
   const [vitalsOpen, setVitalsOpen] = useState(false);
-  const [vitalsMsg, setVitalsMsg] = useState("");
   const [histAllergy, setHistAllergy] = useState("");
   const [lastVisit, setLastVisit] = useState(null);
-  const [lastVitals, setLastVitals] = useState(null);
+  const [readings, setReadings] = useState([]);
+  const [vitalsError, setVitalsError] = useState("");
+  const lastVitals = useMemo(() => latestVitals(readings, visitId), [readings, visitId]);
 
   const load = useCallback(async () => {
     if (!canViewClinical(role)) return; // don't even ask the server (it would refuse)
@@ -662,23 +687,29 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
       .catch(() => {});
     return () => { live = false; };
   }, [patientId, role, visitId]);
-  // This visit's nurse-recorded vitals. The nurse is usually on another device while the doctor
-  // already has the visit open, so keep re-reading them, and at once when the consultation opens.
-  const editorOpen = !!editor;
+  // This visit's vitals. Read by visit, not patient: a walk-in has no patient folder.
+  const loadVitals = useCallback(async () => {
+    if (!canViewClinical(role)) return;
+    try {
+      let rows;
+      try { rows = await api.get(`/api/visits/${visitId}/vitals`); }
+      catch (e) {
+        if (!patientId) throw e; // a server without the by-visit list can still answer by patient
+        rows = (await api.get(`/api/patients/${patientId}/vitals-history`)).filter((r) => r.visit_id === visitId);
+      }
+      setReadings(rows); setVitalsError("");
+    } catch (e) { setVitalsError(`Couldn't load vitals: ${e.message}`); }
+  }, [patientId, role, visitId]);
+  // The nurse is usually on another device while the doctor already has the visit open, so keep
+  // re-reading, and at once when a consultation, note or vitals form opens.
+  const openScreen = `${!!editor}|${!!viewing}|${vitalsOpen}`;
   useEffect(() => {
-    if (!patientId || !canViewClinical(role)) return;
-    let live = true;
-    const read = () => {
-      if (document.hidden) return;
-      api.get(`/api/patients/${patientId}/vitals-history`)
-        .then((r) => { if (live) setLastVitals(latestVitals(r, visitId)); })
-        .catch(() => {});
-    };
+    const read = () => { if (!document.hidden) loadVitals(); };
     read();
     const timer = setInterval(read, 15000);
     document.addEventListener("visibilitychange", read);
-    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", read); };
-  }, [patientId, role, visitId, editorOpen, vitalsMsg]);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", read); };
+  }, [loadVitals, openScreen]);
 
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
@@ -692,7 +723,8 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
       </div>
       <Err message={error} />
       <AllergyBanner text={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} />
-      {vitalsMsg && <div style={{ fontSize: 12.5, color: TEAL, fontWeight: 600, marginBottom: 8 }}>{vitalsMsg}</div>}
+      <Err message={vitalsError} />
+      <VitalsList readings={readings} />
 
       {notes === null ? (
         <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
@@ -716,14 +748,14 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
       )}
 
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-        {canVitals && visitOpen && <div style={{ flex: 1 }}><Btn tone="teal" onClick={() => { setVitalsMsg(""); setVitalsOpen(true); }}><Activity size={15} /> Record vitals</Btn></div>}
+        {canVitals && visitOpen && <div style={{ flex: 1 }}><Btn tone="teal" onClick={() => setVitalsOpen(true)}><Activity size={15} /> Record vitals</Btn></div>}
         {canWrite && visitOpen && <div style={{ flex: 1 }}><Btn onClick={() => setEditor({ note: null })}><Plus size={15} /> Consultation</Btn></div>}
       </div>
       {!visitOpen && canWrite && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 8 }}>This visit is closed, so new notes can't be added.</div>}
 
-      {vitalsOpen && <VitalsSheet visitId={visitId} onClose={() => setVitalsOpen(false)} onSaved={() => setVitalsMsg("Vitals saved.")} />}
-      {editor && <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} inventory={inventory} visitMeds={visitMeds} onDispensed={onDispensed} onClose={() => { setEditor(null); load(); }} onSaved={load} />}
-      {viewing && <NoteView visitId={visitId} note={viewing} user={user} onClose={() => setViewing(null)} />}
+      {vitalsOpen && <VitalsSheet visitId={visitId} readings={readings} loadError={vitalsError} onClose={() => setVitalsOpen(false)} onSaved={loadVitals} />}
+      {editor && <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} onDispensed={onDispensed} onClose={() => { setEditor(null); load(); }} onSaved={load} />}
+      {viewing && <NoteView visitId={visitId} note={viewing} readings={viewing.completed_at ? readings.filter((r) => new Date(r.recorded_at) <= new Date(viewing.completed_at)) : readings} user={user} onClose={() => setViewing(null)} />}
     </div>
   );
 }
