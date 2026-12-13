@@ -64,6 +64,23 @@ const isAbnormal = (key, val) => {
 };
 const ABN = { color: RED, fontWeight: 800 };
 
+// Newest reading of each vital for one visit. A nurse may enter them in more than one go
+// (BP now, temperature later). `rows` come newest first; the two BP numbers stay together.
+const VITAL_GROUPS = [
+  ["temperature"], ["pulse_rate"], ["respiratory_rate"], ["blood_pressure_systolic", "blood_pressure_diastolic"],
+  ["oxygen_saturation"], ["weight_kg"], ["height_cm"],
+];
+function latestVitals(rows, visitId) {
+  const has = (v) => v !== null && v !== undefined && v !== "";
+  const mine = (rows || []).filter((r) => r.visit_id === visitId);
+  const out = {};
+  for (const keys of VITAL_GROUPS) {
+    const row = mine.find((r) => keys.some((k) => has(r[k])));
+    if (row) for (const k of keys) out[k] = row[k] ?? "";
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function AllergyBanner({ text }) {
   if (!text || !String(text).trim()) return null;
   return (
@@ -324,14 +341,10 @@ function ChipRow({ options, onPick }) {
 }
 
 function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVitals, inventory, visitMeds, onDispensed, onClose, onSaved }) {
-  // Vitals are view-only here (the nurse records them). On a NEW consultation, snapshot
-  // the latest recorded vitals so they're stored with, and shown on, the note.
-  const [f, setF] = useState(() => {
-    if (note) return { ...note };
-    const seed = {};
-    if (lastVitals) for (const [k] of VITAL_FIELDS) if (lastVitals[k] !== null && lastVitals[k] !== undefined && lastVitals[k] !== "") seed[k] = lastVitals[k];
-    return seed;
-  });
+  const [f, setF] = useState(() => (note ? { ...note } : {}));
+  // Vitals are view-only here (the nurse records them), so the newest readings always win, on a
+  // new consultation or a saved draft, including ones that arrive while it is open.
+  useEffect(() => { if (lastVitals) setF((p) => ({ ...p, ...lastVitals })); }, [lastVitals]);
   const [noteId, setNoteId] = useState(note?.id || null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -640,19 +653,32 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
     catch (e) { setError(e.message); setNotes([]); }
   }, [visitId, role]);
   useEffect(() => { load(); }, [load]);
-  // Snapshot context for the editor: allergies, last completed visit, latest vitals.
+  // Snapshot context for the editor: allergies and last completed visit.
   useEffect(() => {
     if (!patientId || !canViewClinical(role)) return;
     let live = true;
     api.get(`/api/patients/${patientId}/clinical-history`)
       .then((r) => { if (live) { setHistAllergy((r.find((x) => x.allergies && String(x.allergies).trim()) || {}).allergies || ""); setLastVisit(r[0] || null); } })
       .catch(() => {});
-    // This visit's nurse-recorded vitals (not a stale prior visit's) for the view-only bar.
-    api.get(`/api/patients/${patientId}/vitals-history`)
-      .then((r) => { if (live) setLastVitals((r || []).find((v) => v.visit_id === visitId) || null); })
-      .catch(() => {});
     return () => { live = false; };
   }, [patientId, role, visitId]);
+  // This visit's nurse-recorded vitals. The nurse is usually on another device while the doctor
+  // already has the visit open, so keep re-reading them, and at once when the consultation opens.
+  const editorOpen = !!editor;
+  useEffect(() => {
+    if (!patientId || !canViewClinical(role)) return;
+    let live = true;
+    const read = () => {
+      if (document.hidden) return;
+      api.get(`/api/patients/${patientId}/vitals-history`)
+        .then((r) => { if (live) setLastVitals(latestVitals(r, visitId)); })
+        .catch(() => {});
+    };
+    read();
+    const timer = setInterval(read, 15000);
+    document.addEventListener("visibilitychange", read);
+    return () => { live = false; clearInterval(timer); document.removeEventListener("visibilitychange", read); };
+  }, [patientId, role, visitId, editorOpen, vitalsMsg]);
 
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
@@ -690,7 +716,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
       )}
 
       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-        {canVitals && visitOpen && <div style={{ flex: 1 }}><Btn tone="teal" onClick={() => setVitalsOpen(true)}><Activity size={15} /> Record vitals</Btn></div>}
+        {canVitals && visitOpen && <div style={{ flex: 1 }}><Btn tone="teal" onClick={() => { setVitalsMsg(""); setVitalsOpen(true); }}><Activity size={15} /> Record vitals</Btn></div>}
         {canWrite && visitOpen && <div style={{ flex: 1 }}><Btn onClick={() => setEditor({ note: null })}><Plus size={15} /> Consultation</Btn></div>}
       </div>
       {!visitOpen && canWrite && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 8 }}>This visit is closed, so new notes can't be added.</div>}
