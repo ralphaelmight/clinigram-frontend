@@ -25,6 +25,7 @@ import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
 import { MoneyHead, MoneyBreakdown } from "./components/Money.jsx";
 import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
+import VisitItemActions from "./components/VisitItemActions.jsx";
 
 /* ----------------------------- brand tokens ----------------------------- */
 
@@ -3513,6 +3514,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
                 <div style={{ fontSize: 13 }}>{fmtNaira(it.total_price)}</div>
               </div>
               {it.recorded_by_name && <div style={{ fontSize: 11, color: FAINT, marginTop: 1 }}>{it.recorded_by_name} ({it.recorded_by_role})</div>}
+              {isOpen && <VisitItemActions visitId={visitId} item={it} onChanged={async () => { await refresh(); onMutate(); }} />}
             </div>
           ))}
         </div>
