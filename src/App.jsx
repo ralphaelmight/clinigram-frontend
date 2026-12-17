@@ -3129,6 +3129,10 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       <TopBar title="Patient Folders" subtitle={patientsCol.loaded ? `${patients.length} patients · ${families.length} family folder${families.length === 1 ? "" : "s"}` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
       </TopBar>
+      {/* The top bar is hidden on computer screens, so they get their own copy of the search box. */}
+      <div className="fm-desktop-only" style={{ paddingTop: 16 }}>
+        <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
+      </div>
       <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
         {[["patients", "All patients"], ["families", "Family folders"]].map(([id, label]) => (
           <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
@@ -3137,13 +3141,13 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       <div style={{ marginTop: 12 }}>
         {view === "patients" ? (
           filtered.length === 0 ? (
-            <EmptyState col={patientsCol} icon={<Users size={40} />} text="No patient folders yet" sub="Tap + Add folder to register a patient" />
+            <EmptyState col={patientsCol} icon={<Users size={40} />} text={q ? "No matching patient" : "No patient folders yet"} sub={q ? "Check the spelling or try the hospital number" : "Tap + Add folder to register a patient"} />
           ) : (
             filtered.map((p) => row(p.id, () => openEdit(p), initial(p.name), p.name,
               `HN: ${p.hospital_number}${familyById.has(p.family_id) ? ` · ${familyTitle(familyById.get(p.family_id).name)}` : ""}`))
           )
         ) : filteredFamilies.length === 0 ? (
-          <EmptyState col={familiesCol} icon={<Users size={40} />} text="No family folders yet" sub="Tap + Add family to create one" />
+          <EmptyState col={familiesCol} icon={<Users size={40} />} text={q ? "No matching family" : "No family folders yet"} sub={q ? "Check the spelling or try the folder number" : "Tap + Add family to create one"} />
         ) : (
           filteredFamilies.map((f) => row(f.id, () => openFamily(f.id),
             <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
@@ -3644,9 +3648,12 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
       <TopBar title="Visits" subtitle={visitsCol.loaded ? `${visits.filter((v) => v.status === "open").length} open visit(s)` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search patient or hospital number..." />
       </TopBar>
+      <div className="fm-desktop-only" style={{ paddingTop: 16 }}>
+        <SearchBar value={query} onChange={setQuery} placeholder="Search patient or hospital number..." />
+      </div>
       <div style={{ marginTop: 12 }}>
         {filtered.length === 0 ? (
-          <EmptyState col={visitsCol} icon={<Stethoscope size={40} />} text="No visits yet" sub="Tap + Open visit to start one" />
+          <EmptyState col={visitsCol} icon={<Stethoscope size={40} />} text={query.trim() ? "No matching visit" : "No visits yet"} sub={query.trim() ? "Check the spelling or try the hospital number" : "Tap + Open visit to start one"} />
         ) : (
           filtered.map((v) => (
             <Card key={v.id} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => setActiveVisitId(v.id)}>
@@ -4331,7 +4338,10 @@ export default function App() {
         .fm-sheet { max-height: 88vh; max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 64px)); }
         .fm-overlay-panel { max-height: 88vh; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 64px); }
 
+        .fm-desktop-only { display: none; }
+
         @media (min-width: 768px) {
+          .fm-desktop-only { display: block; }
           .fm-app-layout { align-items: stretch; }
           .fm-sidebar { display: flex !important; flex-direction: column !important; }
           .fm-main { max-width: none; width: 100%; margin: 0; padding-left: 8px; }
