@@ -3014,6 +3014,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(BLANK_PATIENT);
   const [famForm, setFamForm] = useState(BLANK_FAMILY);
+  const [convertFrom, setConvertFrom] = useState(null); // the patient whose folder is being converted
 
   const q = query.trim().toLowerCase();
   const has = (v) => String(v || "").toLowerCase().includes(q);
@@ -3031,7 +3032,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const openAddMember = () => { setForm({ ...BLANK_PATIENT, hospitalNumber: nextMemberNumber(family, patients), phone: family.phone || "" }); setError(""); setSheet("add"); };
   const openEdit = (p) => { setForm({ name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setError(""); setSheet(p.id); };
   const openFamily = (id) => { setFamSheet(id); setEditingFamily(false); setPicking(false); setConfirmDelete(false); setError(""); };
-  const openNewFamily = () => { setFamForm(BLANK_FAMILY); openFamily("add"); };
+  const openNewFamily = () => { setFamForm(BLANK_FAMILY); setConvertFrom(null); openFamily("add"); };
   const startEditFamily = () => { setFamForm({ name: family.name, familyNumber: family.family_number, phone: family.phone || "", note: family.note || "" }); setError(""); setEditingFamily(true); };
 
   // Runs a save, showing any failure on the open sheet.
@@ -3042,14 +3043,17 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   };
 
   const save = async () => {
-    if (!form.name || !form.hospitalNumber) return;
+    // A new folder may leave the number blank: the server then assigns the next one.
+    if (!form.name || (sheet !== "add" && !form.hospitalNumber)) { setError("Enter the patient's name" + (sheet === "add" ? "." : " and hospital number.")); return; }
     // New folders need a phone; older ones may predate this rule, so only check if one is entered.
     const pErr = sheet === "add" || form.phone ? phoneProblem(form.phone) : "";
     if (pErr) { setError(pErr); return; }
     await attempt(async () => {
       const { relationship, ...details } = form;
-      if (sheet === "add") await create(sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
-      else {
+      if (sheet === "add") {
+        const r = await create(sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
+        if (r.hospitalNumber) showSaved(`Saved. Folder number: ${r.hospitalNumber}`);
+      } else {
         const r = await update(sheet, details);
         if (sheetFamily && relationship !== (member.relationship || "")) {
           await api.put(`/api/patients/${sheet}/family`, { familyId: sheetFamily.id, relationship });
@@ -3064,13 +3068,19 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const removeIt = async (id) => { try { await remove(id); setSheet(null); } catch (e) { setError(e.message); } };
 
   const saveFamilyDetails = async () => {
-    if (!famForm.name.trim() || !famForm.familyNumber.trim()) { setError("Family name and folder number are required."); return; }
+    if (!famForm.name.trim() || (famSheet !== "add" && !famForm.familyNumber.trim())) { setError(famSheet === "add" ? "Enter the family name." : "Family name and folder number are required."); return; }
     const pErr = famForm.phone ? phoneProblem(famForm.phone) : "";
     if (pErr) { setError(pErr); return; }
     await attempt(async () => {
-      if (famSheet === "add") {
+      if (famSheet === "add" && convertFrom) {
+        const { familyId } = await api.post(`/api/patients/${convertFrom.id}/make-family`, famForm);
+        await Promise.all([familiesCol.refresh(), patientsCol.refresh()]);
+        setConvertFrom(null); setView("families"); openFamily(familyId);
+        showSaved("Family folder created");
+      } else if (famSheet === "add") {
         const r = await familiesCol.create(famForm);
         setFamSheet(r.id); // stay here, ready to add the members
+        if (r.familyNumber) showSaved(`Saved. Folder number: ${r.familyNumber}`);
       } else {
         await familiesCol.update(famSheet, famForm);
         setEditingFamily(false);
@@ -3087,6 +3097,14 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     await patientsCol.refresh();
     setFamSheet(null);
   });
+
+  // The family registration form, filled in from this patient's folder for checking and editing.
+  const startConvert = () => {
+    setFamForm({ name: member.name.trim().split(/\s+/).pop(), familyNumber: member.hospital_number, phone: member.phone || "", note: member.note || "" });
+    setConvertFrom(member);
+    setSheet(null);
+    openFamily("add");
+  };
 
   const members = family ? membersOf(family.id) : [];
   const pickMatches = picking && pickQuery.trim()
@@ -3140,9 +3158,10 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
           {famSheet === "add" || editingFamily ? (
             <>
               <Field label="Family name"><Input value={famForm.name} onChange={(e) => setFamForm({ ...famForm, name: e.target.value })} placeholder="e.g. Adeyemi" /></Field>
-              <Field label="Family folder number"><Input value={famForm.familyNumber} onChange={(e) => setFamForm({ ...famForm, familyNumber: e.target.value })} placeholder="e.g. CG-FAM-0012" /></Field>
+              <Field label="Family folder number"><Input value={famForm.familyNumber} onChange={(e) => setFamForm({ ...famForm, familyNumber: e.target.value })} placeholder={famSheet === "add" ? "Leave blank to number automatically" : "e.g. CG-2026-0142"} /></Field>
               <Field label="Family phone (optional)"><Input value={famForm.phone} onChange={(e) => setFamForm({ ...famForm, phone: e.target.value })} placeholder="08012345678" /></Field>
               <Field label="Note (optional)"><TextArea value={famForm.note} onChange={(e) => setFamForm({ ...famForm, note: e.target.value })} placeholder="e.g. home address" /></Field>
+              {famSheet === "add" && convertFrom && <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 10, lineHeight: 1.5 }}>{convertFrom.name} becomes the first member and keeps the number {convertFrom.hospital_number} and all their records.</div>}
               <PrimaryButton onClick={saveFamilyDetails} disabled={busy} color={RED}><Save size={16} /> {busy ? "Saving..." : famSheet === "add" ? "Create family folder" : "Save family details"}</PrimaryButton>
             </>
           ) : family ? (
@@ -3178,8 +3197,13 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       {sheet && (
         <Sheet title={sheet === "add" ? (sheetFamily ? `New member · ${familyTitle(sheetFamily.name)}` : "New patient folder") : "Edit patient folder"} onClose={() => setSheet(null)}>
           <ErrorBanner message={error} />
+          {member && !member.family_id && (
+            <div style={{ marginBottom: 12 }}>
+              <PrimaryButton onClick={startConvert} disabled={busy} color={TEAL}><Folder size={16} /> Convert to family folder</PrimaryButton>
+            </div>
+          )}
           <Field label="Patient name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Full name" /></Field>
-          <Field label="Hospital number"><Input value={form.hospitalNumber} onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })} placeholder="e.g. CG-2026-0142" /></Field>
+          <Field label="Hospital number"><Input value={form.hospitalNumber} onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })} placeholder={sheet === "add" ? "Leave blank to number automatically" : "e.g. CG-2026-0142"} /></Field>
           {sheetFamily && (
             <Field label="Relationship in the family (optional)">
               <select value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })} style={inputStyle}>
@@ -3228,7 +3252,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
     setError("");
     if (mode === "registered" && !patient) { setError("Pick a patient folder or switch to walk-in"); return; }
     if (mode === "walkin" && !walkinName.trim()) { setError("Enter the patient's name"); return; }
-    if (mode === "register" && (!regForm.name.trim() || !regForm.hospitalNumber.trim())) { setError("Name and hospital number are required"); return; }
+    if (mode === "register" && !regForm.name.trim()) { setError("Name is required"); return; }
     if (mode === "register" && phoneProblem(regForm.phone)) { setError(phoneProblem(regForm.phone)); return; }
     setBusy(true);
     try {
@@ -3239,8 +3263,9 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
         payload = { patientName: walkinName.trim() };
       } else {
         const newPatient = await patientsCol.create({ ...regForm, phone: cleanPhone(regForm.phone) });
-        payload = { patientId: newPatient.id, patientName: regForm.name, hospitalNumber: regForm.hospitalNumber };
-        setPatient({ id: newPatient.id, name: regForm.name, hospital_number: regForm.hospitalNumber });
+        const number = newPatient.hospitalNumber || regForm.hospitalNumber; // assigned when left blank
+        payload = { patientId: newPatient.id, patientName: regForm.name, hospitalNumber: number };
+        setPatient({ id: newPatient.id, name: regForm.name, hospital_number: number });
         setMode("registered");
       }
       const visit = await visitsCol.create(payload);
@@ -3299,7 +3324,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
       {mode === "register" && (
         <>
           <Field label="Patient name"><Input value={regForm.name} onChange={(e) => setRegForm({ ...regForm, name: e.target.value })} placeholder="Full name" /></Field>
-          <Field label="Hospital number"><Input value={regForm.hospitalNumber} onChange={(e) => setRegForm({ ...regForm, hospitalNumber: e.target.value })} placeholder="e.g. CG-2026-0142" /></Field>
+          <Field label="Hospital number"><Input value={regForm.hospitalNumber} onChange={(e) => setRegForm({ ...regForm, hospitalNumber: e.target.value })} placeholder="Leave blank to number automatically" /></Field>
           <Field label="Gender (optional)">
             <select value={regForm.gender} onChange={(e) => setRegForm({ ...regForm, gender: e.target.value })} style={inputStyle}>
               <option value="">Select...</option>
