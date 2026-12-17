@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   LayoutDashboard, Package, Wallet, Users, FileBarChart, Plus, X,
   Search, AlertTriangle, TrendingUp, TrendingDown, Trash2,
-  ChevronRight, ChevronLeft, Pill, Stethoscope, Armchair, BedDouble, FlaskConical, Receipt,
+  ChevronRight, ChevronLeft, Pill, Stethoscope, Armchair, Folder, BedDouble, FlaskConical, Receipt,
   CalendarDays, Save, Settings, Lock, ShieldCheck, Download,
   ScrollText, Eraser, KeyRound, ArrowLeft, UserPlus, LogOut,
   UserCog, Power, RotateCcw, History,
@@ -2984,65 +2984,210 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
 const cleanPhone = (v) => String(v || "").replace(/[ \t\-()]/g, "");
 const phoneProblem = (v) => (/^\+?[0-9]{10,15}$/.test(cleanPhone(v)) ? "" : "Enter a valid phone number (e.g. 08012345678)");
 
-function Patients({ patientsCol, currentUser }) {
+const RELATIONSHIPS = ["Head of family", "Father", "Mother", "Spouse", "Son", "Daughter", "Sibling", "Grandparent", "Other"];
+const BLANK_PATIENT = { name: "", hospitalNumber: "", phone: "", note: "", gender: "", age: "", relationship: "" };
+const BLANK_FAMILY = { name: "", familyNumber: "", phone: "", note: "" };
+
+// The family's number plus the next unused -01, -02...
+function nextMemberNumber(family, patients) {
+  const taken = new Set(patients.map((p) => String(p.hospital_number).trim().toLowerCase()));
+  for (let n = 1; ; n++) {
+    const candidate = `${family.family_number}-${String(n).padStart(2, "0")}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+const familyTitle = (name) => (/family\s*$/i.test(name) ? name : `${name} family`);
+
+function Patients({ patientsCol, familiesCol, currentUser }) {
   const { data: patients, create, update, remove } = patientsCol;
+  const families = familiesCol.data;
+  const [view, setView] = useState("patients"); // "patients" | "families"
   const [query, setQuery] = useState("");
-  const [sheet, setSheet] = useState(null);
+  const [sheet, setSheet] = useState(null); // "add" or a patient id
+  const [famSheet, setFamSheet] = useState(null); // "add" or a family id
+  const [editingFamily, setEditingFamily] = useState(false);
+  const [picking, setPicking] = useState(false); // choosing an existing folder to put in the family
+  const [pickQuery, setPickQuery] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ name: "", hospitalNumber: "", phone: "", note: "", gender: "", age: "" });
+  const [form, setForm] = useState(BLANK_PATIENT);
+  const [famForm, setFamForm] = useState(BLANK_FAMILY);
 
-  const filtered = patients.filter((p) => p.name.toLowerCase().includes(query.toLowerCase()) || p.hospital_number.toLowerCase().includes(query.toLowerCase()));
+  const q = query.trim().toLowerCase();
+  const has = (v) => String(v || "").toLowerCase().includes(q);
+  const membersOf = (id) => patients.filter((p) => p.family_id === id)
+    .sort((x, y) => String(x.hospital_number).localeCompare(String(y.hospital_number), undefined, { numeric: true }));
+  const familyById = new Map(families.map((f) => [f.id, f]));
+  const filtered = patients.filter((p) => has(p.name) || has(p.hospital_number));
+  const filteredFamilies = families.filter((f) => has(f.name) || has(f.family_number) || membersOf(f.id).some((p) => has(p.name) || has(p.hospital_number)));
+  const family = famSheet && famSheet !== "add" ? familyById.get(famSheet) : null;
+  const member = sheet && sheet !== "add" ? patients.find((p) => p.id === sheet) : null;
+  // The family this patient sheet belongs to: the one being added to, or the member's own.
+  const sheetFamily = sheet === "add" ? family : member?.family_id ? familyById.get(member.family_id) : null;
 
-  const openAdd = () => { setForm({ name: "", hospitalNumber: "", phone: "", note: "", gender: "", age: "" }); setError(""); setSheet("add"); };
-  const openEdit = (p) => { setForm({ name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "" }); setError(""); setSheet(p.id); };
+  const openAdd = () => { setForm(BLANK_PATIENT); setError(""); setSheet("add"); };
+  const openAddMember = () => { setForm({ ...BLANK_PATIENT, hospitalNumber: nextMemberNumber(family, patients), phone: family.phone || "" }); setError(""); setSheet("add"); };
+  const openEdit = (p) => { setForm({ name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setError(""); setSheet(p.id); };
+  const openFamily = (id) => { setFamSheet(id); setEditingFamily(false); setPicking(false); setConfirmDelete(false); setError(""); };
+  const openNewFamily = () => { setFamForm(BLANK_FAMILY); openFamily("add"); };
+  const startEditFamily = () => { setFamForm({ name: family.name, familyNumber: family.family_number, phone: family.phone || "", note: family.note || "" }); setError(""); setEditingFamily(true); };
+
+  // Runs a save, showing any failure on the open sheet.
+  const attempt = async (work) => {
+    setBusy(true); setError("");
+    try { await work(); } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
 
   const save = async () => {
     if (!form.name || !form.hospitalNumber) return;
     // New folders need a phone; older ones may predate this rule, so only check if one is entered.
     const pErr = sheet === "add" || form.phone ? phoneProblem(form.phone) : "";
     if (pErr) { setError(pErr); return; }
-    setBusy(true);
-    try {
-      if (sheet === "add") await create(form);
+    await attempt(async () => {
+      const { relationship, ...details } = form;
+      if (sheet === "add") await create(sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
       else {
-        const r = await update(sheet, form);
+        const r = await update(sheet, details);
+        if (sheetFamily && relationship !== (member.relationship || "")) {
+          await api.put(`/api/patients/${sheet}/family`, { familyId: sheetFamily.id, relationship });
+          await patientsCol.refresh();
+        }
         // Confirm the edit was recorded in the audit trail, naming what changed.
         showSaved(r?.changed?.length ? `Saved & logged: changed ${r.changed.join(", ")}` : "Saved & logged to the audit trail");
       }
       setSheet(null);
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
+    });
   };
   const removeIt = async (id) => { try { await remove(id); setSheet(null); } catch (e) { setError(e.message); } };
 
+  const saveFamilyDetails = async () => {
+    if (!famForm.name.trim() || !famForm.familyNumber.trim()) { setError("Family name and folder number are required."); return; }
+    const pErr = famForm.phone ? phoneProblem(famForm.phone) : "";
+    if (pErr) { setError(pErr); return; }
+    await attempt(async () => {
+      if (famSheet === "add") {
+        const r = await familiesCol.create(famForm);
+        setFamSheet(r.id); // stay here, ready to add the members
+      } else {
+        await familiesCol.update(famSheet, famForm);
+        setEditingFamily(false);
+      }
+    });
+  };
+  const setMembership = (patientId, familyId) => attempt(async () => {
+    await api.put(`/api/patients/${patientId}/family`, { familyId });
+    await patientsCol.refresh();
+    setPicking(false); setPickQuery(""); setSheet(null);
+  });
+  const deleteFamily = () => attempt(async () => {
+    await familiesCol.remove(famSheet);
+    await patientsCol.refresh();
+    setFamSheet(null);
+  });
+
+  const members = family ? membersOf(family.id) : [];
+  const pickMatches = picking && pickQuery.trim()
+    ? patients.filter((p) => !p.family_id && (p.name.toLowerCase().includes(pickQuery.trim().toLowerCase()) || String(p.hospital_number).toLowerCase().includes(pickQuery.trim().toLowerCase()))).slice(0, 8)
+    : [];
+  const initial = (name) => (
+    <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{name.trim().charAt(0).toUpperCase()}</div>
+  );
+  const row = (key, onClick, icon, title, sub, style) => (
+    <Card key={key} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, ...style }} onClickCapture={onClick}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}>
+        {icon}
+        <div style={{ minWidth: 0 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div><div style={{ fontSize: 12, color: FAINT }}>{sub}</div></div>
+      </div>
+      <ChevronRight size={17} color="#D9DEE1" />
+    </Card>
+  );
+  const count = (n) => `${n} member${n === 1 ? "" : "s"}`;
+
   return (
     <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
-      <TopBar title="Patient Folders" subtitle={patientsCol.loaded ? `${patients.length} folders on record` : "Loading..."}>
+      <TopBar title="Patient Folders" subtitle={patientsCol.loaded ? `${patients.length} patients · ${families.length} family folder${families.length === 1 ? "" : "s"}` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
       </TopBar>
+      <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
+        {[["patients", "All patients"], ["families", "Family folders"]].map(([id, label]) => (
+          <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
+        ))}
+      </div>
       <div style={{ marginTop: 12 }}>
-        {filtered.length === 0 ? (
-          <EmptyState col={patientsCol} icon={<Users size={40} />} text="No patient folders yet" sub="Tap + Add folder to register a patient" />
+        {view === "patients" ? (
+          filtered.length === 0 ? (
+            <EmptyState col={patientsCol} icon={<Users size={40} />} text="No patient folders yet" sub="Tap + Add folder to register a patient" />
+          ) : (
+            filtered.map((p) => row(p.id, () => openEdit(p), initial(p.name), p.name,
+              `HN: ${p.hospital_number}${familyById.has(p.family_id) ? ` · ${familyTitle(familyById.get(p.family_id).name)}` : ""}`))
+          )
+        ) : filteredFamilies.length === 0 ? (
+          <EmptyState col={familiesCol} icon={<Users size={40} />} text="No family folders yet" sub="Tap + Add family to create one" />
         ) : (
-          filtered.map((p) => (
-            <Card key={p.id} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => openEdit(p)}>
-              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14 }}>{p.name.trim().charAt(0).toUpperCase()}</div>
-                <div><div style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</div><div style={{ fontSize: 12, color: FAINT }}>HN: {p.hospital_number}</div></div>
-              </div>
-              <ChevronRight size={17} color="#D9DEE1" />
-            </Card>
-          ))
+          filteredFamilies.map((f) => row(f.id, () => openFamily(f.id),
+            <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
+            familyTitle(f.name), `No: ${f.family_number} · ${count(membersOf(f.id).length)}`))
         )}
       </div>
-      <FAB onClick={openAdd} label="Add folder" />
+      {view === "patients" ? <FAB onClick={openAdd} label="Add folder" /> : <FAB onClick={openNewFamily} label="Add family" />}
+
+      {famSheet && !sheet && (
+        <Sheet title={famSheet === "add" ? "New family folder" : editingFamily ? "Edit family details" : family ? familyTitle(family.name) : "Family folder"} onClose={() => setFamSheet(null)}>
+          <ErrorBanner message={error} />
+          {famSheet === "add" || editingFamily ? (
+            <>
+              <Field label="Family name"><Input value={famForm.name} onChange={(e) => setFamForm({ ...famForm, name: e.target.value })} placeholder="e.g. Adeyemi" /></Field>
+              <Field label="Family folder number"><Input value={famForm.familyNumber} onChange={(e) => setFamForm({ ...famForm, familyNumber: e.target.value })} placeholder="e.g. CG-FAM-0012" /></Field>
+              <Field label="Family phone (optional)"><Input value={famForm.phone} onChange={(e) => setFamForm({ ...famForm, phone: e.target.value })} placeholder="08012345678" /></Field>
+              <Field label="Note (optional)"><TextArea value={famForm.note} onChange={(e) => setFamForm({ ...famForm, note: e.target.value })} placeholder="e.g. home address" /></Field>
+              <PrimaryButton onClick={saveFamilyDetails} disabled={busy} color={RED}><Save size={16} /> {busy ? "Saving..." : famSheet === "add" ? "Create family folder" : "Save family details"}</PrimaryButton>
+            </>
+          ) : family ? (
+            <>
+              <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>No: {family.family_number}{family.phone ? ` · ${family.phone}` : ""} · {count(members.length)}{family.note ? <div style={{ color: FAINT, marginTop: 2 }}>{family.note}</div> : null}</div>
+              {members.length === 0 && <div style={{ fontSize: 13, color: FAINT, marginBottom: 10 }}>No members yet. Each member you add gets their own folder inside this one.</div>}
+              {members.map((p) => row(p.id, () => openEdit(p), initial(p.name), p.name, `${p.relationship ? `${p.relationship} · ` : ""}HN: ${p.hospital_number}`, { padding: 13 }))}
+              <PrimaryButton onClick={openAddMember} color={RED}><Plus size={16} /> Add new member</PrimaryButton>
+              {picking ? (
+                <Field label="Add a patient who already has a folder" style={{ marginTop: 10 }}>
+                  <Input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search by name or hospital number" />
+                  {pickMatches.map((p) => (
+                    <button key={p.id} disabled={busy} onClick={() => setMembership(p.id, family.id)} style={{ width: "100%", textAlign: "left", padding: "10px 12px", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 10, marginTop: 6, cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>
+                      <b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span>
+                    </button>
+                  ))}
+                  {pickQuery.trim() && pickMatches.length === 0 && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 5 }}>No match among patients who aren't already in a family.</div>}
+                </Field>
+              ) : (
+                <GhostButton onClick={() => { setPicking(true); setPickQuery(""); }} color={TEAL}><Users size={14} /> Add existing patient</GhostButton>
+              )}
+              <GhostButton onClick={startEditFamily} color={MUTE}>Edit family details</GhostButton>
+              {confirmDelete
+                ? <GhostButton onClick={deleteFamily} color={RED}><Trash2 size={14} /> Tap again to delete. Members keep their own folders.</GhostButton>
+                : <GhostButton onClick={() => setConfirmDelete(true)} color={RED}><Trash2 size={14} /> Delete family folder</GhostButton>}
+            </>
+          ) : (
+            <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
+          )}
+        </Sheet>
+      )}
 
       {sheet && (
-        <Sheet title={sheet === "add" ? "New patient folder" : "Edit patient folder"} onClose={() => setSheet(null)}>
+        <Sheet title={sheet === "add" ? (sheetFamily ? `New member · ${familyTitle(sheetFamily.name)}` : "New patient folder") : "Edit patient folder"} onClose={() => setSheet(null)}>
           <ErrorBanner message={error} />
           <Field label="Patient name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Full name" /></Field>
           <Field label="Hospital number"><Input value={form.hospitalNumber} onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })} placeholder="e.g. CG-2026-0142" /></Field>
+          {sheetFamily && (
+            <Field label="Relationship in the family (optional)">
+              <select value={form.relationship} onChange={(e) => setForm({ ...form, relationship: e.target.value })} style={inputStyle}>
+                <option value="">Select...</option>
+                {RELATIONSHIPS.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </Field>
+          )}
           <Field label="Gender (optional)">
             <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })} style={inputStyle}>
               <option value="">Select...</option>
@@ -3056,6 +3201,7 @@ function Patients({ patientsCol, currentUser }) {
           <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 10, lineHeight: 1.5 }}>Recorded under Clinigram's lawful basis for healthcare service delivery, per NDPA 2023.</div>
           <PrimaryButton onClick={save} disabled={busy} color={RED}><Save size={16} /> {busy ? "Saving..." : "Save folder"}</PrimaryButton>
           {sheet !== "add" && <PatientClinicalHistory patientId={sheet} user={currentUser} />}
+          {member && sheetFamily && <GhostButton onClick={() => setMembership(member.id, null)} color={MUTE}>Remove from {familyTitle(sheetFamily.name)}</GhostButton>}
           {sheet !== "add" && <GhostButton onClick={() => removeIt(sheet)} color={RED}><Trash2 size={14} /> Remove folder</GhostButton>}
         </Sheet>
       )}
@@ -4021,6 +4167,7 @@ export default function App() {
   const inventoryCol = useApiCollection("/api/inventory", { enabled: ready });
   const transactionsCol = useApiCollection("/api/transactions", { enabled: ready });
   const patientsCol = useApiCollection("/api/patients", { enabled: ready });
+  const familiesCol = useApiCollection("/api/families", { enabled: ready });
   const restocksCol = useApiCollection("/api/restocks", { enabled: ready });
   const servicesCol = useApiCollection("/api/services", { enabled: ready });
   const visitsCol = useApiCollection("/api/visits", { enabled: ready });
@@ -4228,7 +4375,7 @@ export default function App() {
             <Visits visitsCol={visitsCol} patientsCol={patientsCol} inventoryCol={inventoryCol} servicesCol={servicesCol} onMutate={refreshAllAfterMutation} currentUser={currentUser} />
           </div>
           <div hidden={tab !== "patients"}>
-            <Patients patientsCol={patientsCol} currentUser={currentUser} />
+            <Patients patientsCol={patientsCol} familiesCol={familiesCol} currentUser={currentUser} />
           </div>
           <div hidden={tab !== "report"}>
             <Report currentUser={currentUser} ready={ready} />
