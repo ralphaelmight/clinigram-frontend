@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from "react"
 import { Stethoscope, Activity, FileText, Plus, Save, CheckCircle2, X, ChevronDown, ChevronUp, Lock, History, AlertTriangle, Pill } from "lucide-react";
 import { api } from "../api";
 import { useTapLock, Spinner } from "../lib/tapLock";
+import VisitItemActions from "./VisitItemActions";
 
 /*
   Paperless clinic (EMR) screens for Facility Manager.
@@ -362,7 +363,7 @@ function ChipRow({ options, onPick }) {
   );
 }
 
-function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVitals, readings = [], vitalsError, inventory, visitMeds, onDispensed, onClose, onSaved }) {
+function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVitals, readings = [], vitalsError, inventory, visitMeds, visitOpen, onDispensed, onClose, onSaved }) {
   const [f, setF] = useState(() => (note ? { ...note } : {}));
   // Vitals are view-only here (the nurse records them), so the newest readings always win, on a
   // new consultation or a saved draft, including ones that arrive while it is open.
@@ -407,7 +408,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
     const q = Number(medQty) || 1;
     if (item && q > Number(item.quantity)) { setMedErr(`Only ${item.quantity} ${item.unit || ""} in stock`); return; }
     const label = `${item?.name || "this medication"} ×${q}${item?.unit ? " " + item.unit : ""}`;
-    if (!window.confirm(`Add ${label} to the bill? This dispenses from stock and can't be undone in the app.`)) return;
+    if (!window.confirm(`Add ${label} to the bill? This dispenses from stock. You can change or remove it until the visit is closed.`)) return;
     setMedBusy(true); setMedErr("");
     try {
       await api.post(`/api/visits/${visitId}/items`, { itemType: "medication", referenceId: medPick, quantity: q });
@@ -418,6 +419,21 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
       onDispensed && onDispensed(); // reloads the visit → the bill list below refreshes
     } catch (e) { setMedErr(e.message); }
     finally { setMedBusy(false); }
+  };
+
+  // Keeps the "Dispensed: ..." line in the plan in step with a changed or removed medication.
+  const medChanged = (it) => async (newQty) => {
+    const start = `Dispensed: ${it.description} ×`;
+    setF((p) => {
+      const lines = String(p.treatment_plan || "").split("\n").flatMap((line) => {
+        if (!line.startsWith(start)) return [line];
+        const [n, ...unit] = line.slice(start.length).split(" ");
+        if (Number(n) !== Number(it.quantity)) return [line];
+        return newQty === 0 ? [] : [`${start}${newQty}${unit.length ? " " + unit.join(" ") : ""}`];
+      });
+      return { ...p, treatment_plan: lines.join("\n") };
+    });
+    if (onDispensed) await onDispensed();
   };
 
   const payload = () => {
@@ -504,8 +520,11 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
               <div style={{ fontSize: 11.5, fontWeight: 700, color: RED, background: "#FDE7E5", borderRadius: 8, padding: "5px 9px", marginBottom: 7, display: "flex", gap: 6, alignItems: "center" }}><AlertTriangle size={13} /> Allergies: {knownAllergy}</div>
             ) : null}
             {(visitMeds || []).map((it) => (
-              <div key={it.id} style={{ display: "flex", alignItems: "center", gap: 6, background: "#E7F6EE", color: GREEN, borderRadius: 9, padding: "6px 10px", marginBottom: 6, fontSize: 12.5, fontWeight: 700 }}>
-                <CheckCircle2 size={14} /> {it.description} ×{it.quantity} <span style={{ color: FAINT, fontWeight: 600, marginLeft: "auto" }}>on bill</span>
+              <div key={it.id} style={{ background: "#E7F6EE", borderRadius: 9, padding: "6px 10px", marginBottom: 6 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, color: GREEN, fontSize: 12.5, fontWeight: 700 }}>
+                  <CheckCircle2 size={14} /> {it.description} ×{it.quantity} <span style={{ color: FAINT, fontWeight: 600, marginLeft: "auto" }}>on bill</span>
+                </div>
+                {visitOpen && <VisitItemActions visitId={visitId} item={it} onChanged={medChanged(it)} />}
               </div>
             ))}
             {medErr && <Err message={medErr} />}
@@ -815,7 +834,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
   const canVitals = VITALS_ROLES.includes(role);
-  const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
+  const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} visitOpen={visitOpen} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
 
   if (noteOnly) {
     if (editor) return noteEditor(onExit);
