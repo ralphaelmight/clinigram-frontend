@@ -3023,6 +3023,11 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const familyById = new Map(families.map((f) => [f.id, f]));
   const filtered = patients.filter((p) => has(p.name) || has(p.hospital_number));
   const filteredFamilies = families.filter((f) => has(f.name) || has(f.family_number) || membersOf(f.id).some((p) => has(p.name) || has(p.hospital_number)));
+  // The main list shows each folder once: someone in a family is inside that family's folder.
+  const allFolders = [
+    ...filtered.filter((p) => !familyById.has(p.family_id)).map((p) => ({ patient: p, at: p.created_at })),
+    ...filteredFamilies.map((f) => ({ family: f, at: f.created_at })),
+  ].sort((x, y) => new Date(y.at) - new Date(x.at));
   const family = famSheet && famSheet !== "add" ? familyById.get(famSheet) : null;
   const member = sheet && sheet !== "add" ? patients.find((p) => p.id === sheet) : null;
   // The family this patient sheet belongs to: the one being added to, or the member's own.
@@ -3123,6 +3128,13 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     </Card>
   );
   const count = (n) => `${n} member${n === 1 ? "" : "s"}`;
+  const familyRow = (f) => {
+    // While searching, name the members who matched so it's clear why this folder came up.
+    const matched = q ? membersOf(f.id).filter((p) => has(p.name) || has(p.hospital_number)).map((p) => p.name) : [];
+    return row(f.id, () => openFamily(f.id),
+      <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
+      familyTitle(f.name), `No: ${f.family_number} · ${count(membersOf(f.id).length)}${matched.length ? ` · ${matched.join(", ")}` : ""}`);
+  };
 
   return (
     <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
@@ -3134,24 +3146,21 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
         <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
-        {[["patients", "All patients"], ["families", "Family folders"]].map(([id, label]) => (
+        {[["patients", "All folders"], ["families", "Family folders"]].map(([id, label]) => (
           <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
         ))}
       </div>
       <div style={{ marginTop: 12 }}>
         {view === "patients" ? (
-          filtered.length === 0 ? (
+          allFolders.length === 0 ? (
             <EmptyState col={patientsCol} icon={<Users size={40} />} text={q ? "No matching patient" : "No patient folders yet"} sub={q ? "Check the spelling or try the hospital number" : "Tap + Add folder to register a patient"} />
           ) : (
-            filtered.map((p) => row(p.id, () => openEdit(p), initial(p.name), p.name,
-              `HN: ${p.hospital_number}${familyById.has(p.family_id) ? ` · ${familyTitle(familyById.get(p.family_id).name)}` : ""}`))
+            allFolders.map(({ patient: p, family: f }) => f ? familyRow(f) : row(p.id, () => openEdit(p), initial(p.name), p.name, `HN: ${p.hospital_number}`))
           )
         ) : filteredFamilies.length === 0 ? (
           <EmptyState col={familiesCol} icon={<Users size={40} />} text={q ? "No matching family" : "No family folders yet"} sub={q ? "Check the spelling or try the folder number" : "Tap + Add family to create one"} />
         ) : (
-          filteredFamilies.map((f) => row(f.id, () => openFamily(f.id),
-            <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
-            familyTitle(f.name), `No: ${f.family_number} · ${count(membersOf(f.id).length)}`))
+          filteredFamilies.map(familyRow)
         )}
       </div>
       {view === "patients" ? <FAB onClick={openAdd} label="Add folder" /> : <FAB onClick={openNewFamily} label="Add family" />}
