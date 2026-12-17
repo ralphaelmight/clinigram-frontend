@@ -23,6 +23,7 @@ import InstallBanner from "./components/InstallBanner";
 import PullToRefresh from "./components/PullToRefresh";
 import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
+import { MoneyHead, MoneyBreakdown } from "./components/Money.jsx";
 import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
 
 /* ----------------------------- brand tokens ----------------------------- */
@@ -630,14 +631,16 @@ const NAV_ITEMS = [
   { id: "patients", icon: Users, label: "Patients" },
   { id: "report", icon: FileBarChart, label: "Report" },
 ];
+// Admins and Super Admins have Executive Reports where other staff have Report.
+const navItemsFor = (role) => (isAdminTier(role) ? NAV_ITEMS.map((it) => (it.id === "report" ? { ...it, label: "Reports", fullLabel: "Executive Reports" } : it)) : NAV_ITEMS);
 
 /* ----------------------------- Bottom Nav (mobile) ----------------------------- */
 
-function BottomNav({ tab, setTab }) {
+function BottomNav({ tab, setTab, role }) {
   return (
     <div className="app-no-print fm-bottom-nav" style={{ position: "fixed", bottom: "env(safe-area-inset-bottom, 0px)", left: "50%", transform: "translateX(-50%)", width: "calc(100% - 1.5rem)", zIndex: 40 }}>
       <nav style={{ background: SURFACE, borderRadius: 26, padding: "8px 12px 10px", display: "flex", justifyContent: "space-around", alignItems: "center", boxShadow: SHADOW_CARD + ", 0 16px 40px -12px rgba(26,26,46,0.22)", width: "100%" }}>
-      {NAV_ITEMS.map((it) => {
+      {navItemsFor(role).map((it) => {
         const active = tab === it.id;
         const Icon = it.icon;
         return (
@@ -658,9 +661,10 @@ function BottomNav({ tab, setTab }) {
 /* ----------------------------- Sidebar (desktop/tablet) ----------------------------- */
 
 function Sidebar({ tab, setTab, currentUser, onSettings, onLogout, waitingCount }) {
+  const nav = navItemsFor(currentUser?.role);
   const items = canViewClinical(currentUser?.role)
-    ? [NAV_ITEMS[0], { id: "waiting", icon: Armchair, label: "Waiting room", count: waitingCount }, ...NAV_ITEMS.slice(1)]
-    : NAV_ITEMS;
+    ? [nav[0], { id: "waiting", icon: Armchair, label: "Waiting room", count: waitingCount }, ...nav.slice(1)]
+    : nav;
   return (
     <aside className="app-no-print fm-sidebar" style={{
       width: 256, flexShrink: 0, background: PAGE_BG, height: "100dvh", position: "sticky", top: 0,
@@ -709,7 +713,7 @@ function Sidebar({ tab, setTab, currentUser, onSettings, onLogout, waitingCount 
               <span style={{ width: 32, height: 32, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center", background: active ? "rgba(255,255,255,0.18)" : SURFACE, boxShadow: active ? "none" : SHADOW_SOFT, flexShrink: 0, transition: "box-shadow 0.15s" }}>
                 <Icon size={17} strokeWidth={active ? 2.4 : 2} />
               </span>
-              {it.label}
+              {it.fullLabel || it.label}
               {it.count > 0 && <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 700, background: active ? WHITE : RED, color: active ? RED : WHITE, borderRadius: 999, padding: "1px 7px" }}>{it.count}</span>}
             </button>
           );
@@ -4121,6 +4125,67 @@ function Report({ currentUser, ready }) {
   );
 }
 
+// What Admins and Super Admins get in place of Report.
+function ExecutiveReports({ ready, transactions }) {
+  const [periodType, setPeriodType] = useState("week");
+  const [offset, setOffset] = useState(0);
+  const { summary } = useSummary(periodType, offset, ready);
+  // While a newly picked period loads, `summary` still holds the previous one.
+  const current = summary && summary.period === periodType && summary.offset === offset;
+  const periodCount = periodType === "month" ? 12 : periodType === "year" ? 5 : 8;
+  const options = Array.from({ length: periodCount }, (_, i) => i);
+
+  const shortLabel = (i) => {
+    if (periodType === "week") return i === 0 ? "This week" : i === 1 ? "Last week" : `${i} weeks ago`;
+    if (periodType === "month") return i === 0 ? "This month" : i === 1 ? "Last month" : `${i} months ago`;
+    if (periodType === "year") return i === 0 ? "This year" : i === 1 ? "Last year" : `${i} years ago`;
+    return i === 0 ? "This quarter" : `${i} quarters ago`;
+  };
+
+  if (!summary) {
+    return (
+      <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+        <TopBar title="Executive Reports" subtitle="Loading..." />
+        <div role="status" aria-label="Loading" style={{ marginTop: 14 }}><SkeletonList /></div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+      <TopBar title="Executive Reports" subtitle={summary.label} />
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        {["week", "month", "quarter", "year"].map((p) => (
+          <button key={p} onClick={() => { setPeriodType(p); setOffset(0); }} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", background: periodType === p ? RED : "#F2F3F4", color: periodType === p ? WHITE : MUTE, textTransform: "capitalize" }}>{p}ly</button>
+        ))}
+      </div>
+      <div style={{ marginBottom: 14 }}>
+        <select value={offset} onChange={(e) => setOffset(Number(e.target.value))} style={inputStyle}>
+          {options.map((i) => <option key={i} value={i}>{shortLabel(i)}</option>)}
+        </select>
+      </div>
+
+      {current ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14, marginBottom: 14 }}>
+          <MoneyHead label={summary.label} revenue={summary.revenue} expenditure={summary.expenditure} expenseByCategory={summary.expenseByCategory} />
+          <MoneyBreakdown key={`${periodType}-${offset}`} summary={summary} type={periodType} offset={offset} transactions={transactions} today={todayISO()} />
+        </div>
+      ) : <div role="status" aria-label="Loading" style={{ marginBottom: 14 }}><SkeletonList count={1} /></div>}
+
+      <Card style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED }}>Summary</div></div>
+        <Row label="New patient folders" value={summary.newPatients} />
+        <Row label="Items needing reorder" value={summary.lowStockItems.length} color={summary.lowStockItems.length ? RED : undefined} />
+        <Row label="Items expiring/expired" value={summary.expiringItems.length} color={summary.expiringItems.length ? RED : undefined} />
+        <Row label="Cash reconciliations logged" value={summary.reconciliationsCount} />
+        {summary.reconciliationsCount > 0 && <Row label="Total cash variance" value={fmtNaira(summary.totalVariance)} color={Number(summary.totalVariance) === 0 ? TEAL : RED} />}
+      </Card>
+
+      <div style={{ textAlign: "center", fontSize: 11.5, color: FAINT, marginTop: 4 }}>Generated on {fmtDate(todayISO())} · Clinigram Facility Manager</div>
+    </div>
+  );
+}
+
 /* ----------------------------- App ----------------------------- */
 
 export default function App() {
@@ -4422,10 +4487,12 @@ export default function App() {
             <Patients patientsCol={patientsCol} familiesCol={familiesCol} currentUser={currentUser} />
           </div>
           <div hidden={tab !== "report"}>
-            <Report currentUser={currentUser} ready={ready} />
+            {isAdminTier(currentUser.role)
+              ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} />
+              : <Report currentUser={currentUser} ready={ready} />}
           </div>
 
-          <BottomNav tab={tab} setTab={setTab} />
+          <BottomNav tab={tab} setTab={setTab} role={currentUser.role} />
         </div>
       </div>
 
