@@ -9,7 +9,7 @@ const RULES = {
   "visits.write": CARE,
   "payments.take": CARE,
   "payments.void": ["Accounts"],
-  "balance.writeoff": ["Accounts"],
+  "balance.writeoff": [],       // Super Admin only, see SUPER_ONLY
   "money.log": CARE,
   "money.history": ["Accounts"],
   "stock.add": ["Pharmacist", "Nurse"],
@@ -18,5 +18,10 @@ const RULES = {
   "allergies.edit": ["Doctor", "Nurse", "Pharmacist", "Paramedic"],
 };
 
+// Rules an ordinary Admin doesn't get either.
+const SUPER_ONLY = new Set(["balance.writeoff"]);
+
 export const can = (user, rule) =>
-  user?.role === "Admin" || user?.role === "Super Admin" || permits(RULES[rule], user?.role);
+  SUPER_ONLY.has(rule)
+    ? user?.role === "Super Admin"
+    : user?.role === "Admin" || user?.role === "Super Admin" || permits(RULES[rule], user?.role);
