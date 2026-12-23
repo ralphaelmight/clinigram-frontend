@@ -13,12 +13,6 @@ import { whenIdle } from "./lib/safeReload.js";
 // Apply saved accessibility prefs before first paint (no flash of unstyled content).
 applyA11y();
 
-// Block pinch-to-zoom everywhere — iOS Safari ignores viewport user-scalable=no,
-// so we cancel the native gesture in JS to get true app-like behaviour.
-["gesturestart", "gesturechange", "gestureend"].forEach((evt) =>
-  document.addEventListener(evt, (e) => e.preventDefault(), { passive: false })
-);
-
 // Capture the PWA install prompt as early as possible (Chrome/Android fires it
 // before React mounts).
 window.addEventListener("beforeinstallprompt", (e) => {

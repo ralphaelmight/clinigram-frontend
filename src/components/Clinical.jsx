@@ -3,6 +3,7 @@ import { Stethoscope, Activity, FileText, Plus, Save, CheckCircle2, X, ChevronDo
 import { api } from "../api";
 import { useTapLock, Spinner } from "../lib/tapLock";
 import VisitItemActions from "./VisitItemActions";
+import { useModalGuard } from "../utils/useModalGuard";
 
 /*
   Paperless clinic (EMR) screens for Facility Manager.
@@ -13,13 +14,15 @@ import VisitItemActions from "./VisitItemActions";
 */
 
 const RED = "#e93223";
+const RED_TEXT = "#c4261a";
 const TEAL = "#5db2b6";
+const TEAL_TEXT = "#22757a";
 const WHITE = "#ffffff";
 const INK = "#1a1a2e";
 const SURFACE = "#f2f4f8";
 const SUBTLE = "#f5f7fa";
-const MUTE = "#6b7280";
-const FAINT = "#9ca3af";
+const MUTE = "#545b66";
+const FAINT = "#667085";
 const GREEN = "#1f9d57";       // in-range vitals
 const HAIRLINE = "#c3cad3";    // flat-look border with more contrast
 const SHADOW_SOFT = "5px 5px 12px #c9d0de, -5px -5px 12px #ffffff";
@@ -63,7 +66,7 @@ const isAbnormal = (key, val) => {
   const n = Number(val);
   return val !== null && val !== undefined && val !== "" && Number.isFinite(n) && !!VITAL_RULES[key]?.(n);
 };
-const ABN = { color: RED, fontWeight: 800 };
+const ABN = { color: RED_TEXT, fontWeight: 800 };
 
 // Newest reading of each vital for one visit. A nurse may enter them in more than one go
 // (BP now, temperature later). `rows` come newest first; the two BP numbers stay together.
@@ -85,11 +88,35 @@ function latestVitals(rows, visitId) {
 function AllergyBanner({ text }) {
   if (!text || !String(text).trim()) return null;
   return (
-    <div role="alert" style={{ background: "#FDE7E5", color: RED, borderRadius: 12, padding: "9px 12px", marginBottom: 10, fontSize: 13, fontWeight: 700, display: "flex", gap: 8, alignItems: "flex-start" }}>
+    <div role="alert" style={{ background: "#FDE7E5", color: RED_TEXT, borderRadius: 12, padding: "9px 12px", marginBottom: 10, fontSize: 13, fontWeight: 700, display: "flex", gap: 8, alignItems: "flex-start" }}>
       <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
       <span>Allergies: {text}</span>
     </div>
   );
+}
+
+// Every distinct allergy on record. An older allergy must not vanish because a newer note left the box empty.
+function allAllergies(...sources) {
+  const all = sources.flat().map((x) => String(x?.allergies ?? x ?? "").trim()).filter(Boolean);
+  return [...new Map(all.map((a) => [a.toLowerCase(), a])).values()].join("; ");
+}
+
+// For people who dispense but don't read the clinical record. Shows nothing if the role may not see it.
+export function AllergyNotice({ visitId }) {
+  const [text, setText] = useState("");
+  useEffect(() => {
+    let live = true;
+    setText("");
+    api.get(`/api/visits/${visitId}/allergies`).then((r) => { if (live) setText(allAllergies(r.allergies || [])); }).catch(() => {});
+    return () => { live = false; };
+  }, [visitId]);
+  return <AllergyBanner text={text} />;
+}
+
+// Expired means dated before today at the clinic (Lagos). The server refuses these too.
+function isExpired(item) {
+  const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);
+  return !!item.expiry_date && String(item.expiry_date).slice(0, 10) < today;
 }
 
 function Fld({ label, children, flex }) {
@@ -115,14 +142,14 @@ function Num({ value, onChange, placeholder, disabled, step, abnormal }) {
     <input
       type="number" inputMode="decimal" step={step || "any"} value={value ?? ""} placeholder={placeholder} disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
-      style={abnormal ? { ...inputStyle, borderColor: RED, color: RED, fontWeight: 700 } : inputStyle}
+      style={abnormal ? { ...inputStyle, borderColor: RED, color: RED_TEXT, fontWeight: 700 } : inputStyle}
     />
   );
 }
 
 function Btn({ children, onClick, disabled, tone = "red", small }) {
   const [pending, run] = useTapLock(onClick);
-  const bg = disabled ? "#d1d5db" : tone === "teal" ? "linear-gradient(180deg,#64bcc0,#4ba4a8)" : tone === "plain" ? SUBTLE : "linear-gradient(180deg,#f2402d,#e42a1b)";
+  const bg = disabled ? "#d1d5db" : tone === "teal" ? "linear-gradient(180deg,#26838a,#1f6f75)" : tone === "plain" ? SUBTLE : "linear-gradient(180deg,#f2402d,#e42a1b)";
   return (
     <button
       onClick={disabled ? undefined : run} disabled={disabled || pending} aria-busy={pending}
@@ -140,20 +167,21 @@ function Btn({ children, onClick, disabled, tone = "red", small }) {
 
 function Err({ message }) {
   if (!message) return null;
-  return <div style={{ background: `${RED}14`, color: RED, fontSize: 12.5, fontWeight: 600, padding: "10px 14px", borderRadius: 12, marginBottom: 10 }}>{message}</div>;
+  return <div style={{ background: `${RED}14`, color: RED_TEXT, fontSize: 12.5, fontWeight: 600, padding: "10px 14px", borderRadius: 12, marginBottom: 10 }}>{message}</div>;
 }
 
 // Full-screen overlay (sits above the existing sheets, which use z-index 50).
-function Overlay({ title, onClose, children }) {
+function Overlay({ title, onClose, children, isDirty }) {
+  const { requestClose, panelProps } = useModalGuard(onClose, isDirty);
   return (
-    <div data-fm-modal className="app-no-print" onClick={onClose}
+    <div data-fm-modal className="app-no-print" onClick={requestClose}
       style={{ position: "fixed", inset: 0, background: "rgba(26,26,46,0.5)", zIndex: 70, display: "flex", alignItems: "flex-end" }}>
-      <div onClick={(e) => e.stopPropagation()} className="fm-overlay-panel"
+      <div {...panelProps} aria-label={typeof title === "string" ? title : undefined} onClick={(e) => e.stopPropagation()} className="fm-overlay-panel"
         style={{ background: SURFACE, width: "100%", overflowY: "auto", borderRadius: "24px 24px 0 0", padding: "0 20px calc(32px + env(safe-area-inset-bottom, 0px))", overscrollBehaviorY: "contain" }}>
         {/* Sticky header so the Close button stays reachable however far the form scrolls. */}
         <div style={{ position: "sticky", top: 0, zIndex: 3, background: SURFACE, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0 12px", marginBottom: 6, boxShadow: `0 1px 0 ${HAIRLINE}` }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: INK }}>{title}</div>
-          <button onClick={onClose} aria-label="Close" style={{ background: WHITE, border: `1px solid ${HAIRLINE}`, borderRadius: 10, padding: 7, cursor: "pointer", display: "flex" }}><X size={18} color={MUTE} /></button>
+          <button onClick={requestClose} aria-label="Close" style={{ background: WHITE, border: `1px solid ${HAIRLINE}`, borderRadius: 10, padding: 7, cursor: "pointer", display: "flex" }}><X size={18} color={MUTE} /></button>
         </div>
         {children}
       </div>
@@ -195,7 +223,7 @@ function VitalsSheet({ visitId, readings, loadError, onClose, onSaved }) {
       </div>
       <Fld label="Notes (optional)"><Txt value={notes} onChange={setNotes} /></Fld>
       <Btn onClick={save} disabled={busy || !any} tone="teal"><Save size={16} /> {busy ? "Saving..." : "Save vitals"}</Btn>
-      {saved && <div role="status" style={{ fontSize: 12.5, color: TEAL, fontWeight: 600, marginTop: 8 }}>Vitals saved. Enter new readings above to add another.</div>}
+      {saved && <div role="status" style={{ fontSize: 12.5, color: TEAL_TEXT, fontWeight: 600, marginTop: 8 }}>Vitals saved. Enter new readings above to add another.</div>}
       <div style={{ marginTop: 14 }}>
         <Err message={loadError} />
         <VitalsList readings={readings} />
@@ -294,7 +322,7 @@ function SoapSection({ letter, title, hint, children }) {
   return (
     <div style={{ background: WHITE, borderRadius: 16, marginBottom: 10, boxShadow: SHADOW_SOFT, padding: "12px 14px 8px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-        <span style={{ width: 24, height: 24, borderRadius: 8, background: TEAL, color: WHITE, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 800 }}>{letter}</span>
+        <span style={{ width: 24, height: 24, borderRadius: 8, background: TEAL_TEXT, color: WHITE, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 800 }}>{letter}</span>
         <span style={{ fontWeight: 700, fontSize: 14, color: INK }}>{title}</span>
         {hint && <span style={{ fontSize: 11, color: FAINT, marginLeft: "auto" }}>{hint}</span>}
       </div>
@@ -308,10 +336,10 @@ function SoapSection({ letter, title, hint, children }) {
 function More({ label, open, onToggle, count = 0, children }) {
   return (
     <>
-      <button type="button" onClick={onToggle} style={{ width: "100%", background: "none", border: "none", padding: "6px 2px", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", color: TEAL, fontWeight: 700, fontSize: 12.5, fontFamily: "inherit" }}>
+      <button type="button" onClick={onToggle} style={{ width: "100%", background: "none", border: "none", padding: "6px 2px", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", color: TEAL_TEXT, fontWeight: 700, fontSize: 12.5, fontFamily: "inherit" }}>
         <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
           <Plus size={14} /> {label}
-          {count > 0 && <span style={{ fontSize: 11, fontWeight: 700, color: WHITE, background: TEAL, borderRadius: 999, padding: "1px 7px" }}>{count}</span>}
+          {count > 0 && <span style={{ fontSize: 11, fontWeight: 700, color: WHITE, background: TEAL_TEXT, borderRadius: 999, padding: "1px 7px" }}>{count}</span>}
         </span>
         {open ? <ChevronUp size={15} color={MUTE} /> : <ChevronDown size={15} color={MUTE} />}
       </button>
@@ -327,7 +355,7 @@ function NoteSnapshot({ allergy, lastVisit, lastVitals }) {
   if (!allergy && !lastVisit && !hasVitals) return null;
   const Tile = ({ label, value, bad }) => (
     <div style={{ flex: 1, minWidth: 64, background: WHITE, border: "1px solid #c3cad3", borderRadius: 10, padding: "6px 4px", textAlign: "center" }}>
-      <div style={{ fontSize: 14, fontWeight: 800, color: bad ? RED : INK }}>{value}{bad ? " ▲" : ""}</div>
+      <div style={{ fontSize: 14, fontWeight: 800, color: bad ? RED_TEXT : INK }}>{value}{bad ? " ▲" : ""}</div>
       <div style={{ fontSize: 9, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".4px" }}>{label}</div>
     </div>
   );
@@ -397,7 +425,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
 
   // Dispense medications from pharmacy stock into this visit's bill.
   // Same predicate as the Inventory "Pharmacy" tab (case-insensitive).
-  const stockMeds = (inventory || []).filter((i) => (i.category || "").toLowerCase() === "pharmacy" && Number(i.quantity) > 0);
+  const stockMeds = (inventory || []).filter((i) => (i.category || "").toLowerCase() === "pharmacy" && Number(i.quantity) > 0 && !isExpired(i));
   const [medPick, setMedPick] = useState("");
   const [medQty, setMedQty] = useState("1");
   const [medBusy, setMedBusy] = useState(false);
@@ -447,18 +475,50 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
 
   const saveDraft = async () => {
     // The server needs the three required fields to exist even on a draft; send empty strings if blank.
-    if (noteId) {
-      await api.put(`/api/visits/${visitId}/clinical-notes/${noteId}`, payload());
-      return noteId;
+    if (idRef.current) {
+      await api.put(`/api/visits/${visitId}/clinical-notes/${idRef.current}`, payload());
+      return idRef.current;
     }
     const created = await api.post(`/api/visits/${visitId}/clinical-notes`, payload());
+    idRef.current = created.id;
     setNoteId(created.id);
     return created.id;
   };
 
+  // What was last saved, so typing is saved by itself and isn't lost if the phone locks or the pop-up closes.
+  const textKey = () => { const body = payload(); for (const k of NUMERIC_KEYS) delete body[k]; return JSON.stringify(body); };
+  const savedKey = useRef(null);
+  if (savedKey.current === null) savedKey.current = textKey();
+  const key = textKey();
+  const dirty = key !== savedKey.current;
+  const saving = useRef(Promise.resolve());
+  const idRef = useRef(note?.id || null);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  // One save at a time, so a slow connection can't create two drafts.
+  const queueSave = (extra) => {
+    const run = saving.current.catch(() => {}).then(() => saveDraft(extra));
+    saving.current = run;
+    return run.then((id) => { savedKey.current = key; setSavedAt(new Date()); setSaveFailed(false); return id; });
+  };
+
+  useEffect(() => {
+    if (!dirty || busy) return;
+    const timer = setTimeout(() => { queueSave().catch(() => setSaveFailed(true)); }, 4000);
+    return () => clearTimeout(timer);
+  }, [key, busy]);
+
+  const close = async () => {
+    if (dirty) {
+      try { await queueSave(); onSaved(); }
+      catch (e) { if (!window.confirm(`The draft couldn't be saved (${e.message}). Close and lose your changes?`)) return; }
+    } else if (idRef.current) onSaved();
+    onClose();
+  };
+
   const doSave = async () => {
     setBusy(true); setError("");
-    try { await saveDraft(); setSavedAt(new Date()); onSaved(); }
+    try { await queueSave(); onSaved(); }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -467,9 +527,10 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
     for (const [k, label] of [["chief_complaint", "Chief complaint"], ["diagnosis", "Diagnosis"], ["treatment_plan", "Treatment plan"]]) {
       if (!String(f[k] || "").trim()) { setError(`${label} is required to complete the note.`); return; }
     }
+    if (!window.confirm("Complete this note? It will be locked and can't be edited.")) return;
     setBusy(true); setError("");
     try {
-      const id = await saveDraft();
+      const id = await queueSave();
       await api.put(`/api/visits/${visitId}/clinical-notes/${id}`, { ...payload(), status: "completed" });
       onSaved(); onClose();
     } catch (e) { setError(e.message); }
@@ -477,7 +538,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
   };
 
   return (
-    <Overlay title={noteId ? "Consultation (draft)" : "Consultation"} onClose={onClose}>
+    <Overlay title={noteId ? "Consultation (draft)" : "Consultation"} onClose={close} isDirty={() => false}>
       <Err message={error} />
       <NoteSnapshot allergy={knownAllergy} lastVisit={lastVisit} />
       <Err message={vitalsError} />
@@ -486,8 +547,9 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
       <SoapSection letter="S" title="Subjective">
         <Fld label="Chief complaint *"><Txt value={f.chief_complaint} onChange={set("chief_complaint")} rows={2} placeholder="Why the patient came in" /></Fld>
         <ChipRow options={COMPLAINT_CHIPS} onPick={(w) => addChip("chief_complaint", w)} />
-        <More label="Add history & review of systems" open={!!expanded.s} onToggle={() => tog("s")} count={filled(SUBJECTIVE_MORE.map((x) => x[0]))}>
-          {SUBJECTIVE_MORE.map(([k, label, rows]) => <Fld key={k} label={label}><Txt value={f[k]} onChange={set(k)} rows={rows} /></Fld>)}
+        <Fld label="Allergies"><Txt value={f.allergies} onChange={set("allergies")} rows={1} placeholder="Drug or food allergies, or None known" /></Fld>
+        <More label="Add history & review of systems" open={!!expanded.s} onToggle={() => tog("s")} count={filled(SUBJECTIVE_MORE.map((x) => x[0]).filter((k) => k !== "allergies"))}>
+          {SUBJECTIVE_MORE.filter(([k]) => k !== "allergies").map(([k, label, rows]) => <Fld key={k} label={label}><Txt value={f[k]} onChange={set(k)} rows={rows} /></Fld>)}
         </More>
       </SoapSection>
 
@@ -517,7 +579,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
               <span style={{ fontSize: 11, color: FAINT }}>· adds to the bill</span>
             </div>
             {knownAllergy && String(knownAllergy).trim() ? (
-              <div style={{ fontSize: 11.5, fontWeight: 700, color: RED, background: "#FDE7E5", borderRadius: 8, padding: "5px 9px", marginBottom: 7, display: "flex", gap: 6, alignItems: "center" }}><AlertTriangle size={13} /> Allergies: {knownAllergy}</div>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: RED_TEXT, background: "#FDE7E5", borderRadius: 8, padding: "5px 9px", marginBottom: 7, display: "flex", gap: 6, alignItems: "center" }}><AlertTriangle size={13} /> Allergies: {knownAllergy}</div>
             ) : null}
             {(visitMeds || []).map((it) => (
               <div key={it.id} style={{ background: "#E7F6EE", borderRadius: 9, padding: "6px 10px", marginBottom: 6 }}>
@@ -561,7 +623,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
       )}
 
       <div style={{ fontSize: 11.5, color: FAINT, margin: "4px 0 10px", lineHeight: 1.5 }}>
-        Fields marked * are required to complete. A completed note is locked and cannot be edited. {savedAt ? `Draft saved ${savedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : ""}
+        Fields marked * are required to complete. A completed note is locked and cannot be edited. <span role="status">{saveFailed ? "Not saved. Check the connection and tap Save draft." : dirty ? "Saving soon…" : savedAt ? `Draft saved ${savedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.` : ""}</span>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
         <div style={{ flex: 1 }}><Btn tone="plain" onClick={doSave} disabled={busy}><Save size={15} /> Save draft</Btn></div>
@@ -620,7 +682,7 @@ function NoteView({ visitId, note, readings = [], user, onClose }) {
         {note.status === "completed" ? `Completed ${fmtDateTime(note.completed_at)}` : "Draft"} · locked once completed
       </div>
       {note.summary_only && (
-        <div style={{ fontSize: 12, color: TEAL, background: "#E7F5F5", borderRadius: 10, padding: "8px 11px", marginBottom: 10, fontWeight: 600 }}>
+        <div style={{ fontSize: 12, color: TEAL_TEXT, background: "#E7F5F5", borderRadius: 10, padding: "8px 11px", marginBottom: 10, fontWeight: 600 }}>
           Summary view — complaint, diagnosis, plan and allergies. Full notes are doctor-only.
         </div>
       )}
@@ -733,7 +795,7 @@ export function WaitingRoom({ user, rows, error, onOpen }) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 700, color: INK }}>{r.patient_name}</div>
               <div style={{ fontSize: 11.5, color: FAINT }}>{r.hospital_number ? `HN ${r.hospital_number}` : "Walk-in"} · waiting {waitedFor(r.opened_at)}</div>
-              <div style={{ fontSize: 11.5, fontWeight: 600, color: r.last_vitals_at ? TEAL : RED }}>
+              <div style={{ fontSize: 11.5, fontWeight: 600, color: r.last_vitals_at ? TEAL_TEXT : RED_TEXT }}>
                 {r.last_vitals_at ? `Vitals taken ${clockTime(r.last_vitals_at)}` : "No vitals yet"}
                 {taken && <span style={{ color: MUTE }}> · With {r.draft_doctor_name || "another doctor"}</span>}
                 {mine && <span style={{ color: MUTE }}> · Your draft</span>}
@@ -798,12 +860,20 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
     const draft = notes.find((n) => n.status === "draft" && n.doctor_id === user.id);
     setEditor({ note: draft || null });
   }, [noteOnly, notes, error, visitOpen, role, user?.id]);
+  // Allergies from the folder and every note. An older server doesn't have this, so the notes still count.
+  const [onRecord, setOnRecord] = useState([]);
+  useEffect(() => {
+    if (!canViewClinical(role)) return;
+    let live = true;
+    api.get(`/api/visits/${visitId}/allergies`).then((r) => { if (live) setOnRecord(r.allergies || []); }).catch(() => {});
+    return () => { live = false; };
+  }, [visitId, role, notes]);
   // Snapshot context for the editor: allergies and last completed visit.
   useEffect(() => {
     if (!patientId || !canViewClinical(role)) return;
     let live = true;
     api.get(`/api/patients/${patientId}/clinical-history`)
-      .then((r) => { if (live) { setHistAllergy((r.find((x) => x.allergies && String(x.allergies).trim()) || {}).allergies || ""); setLastVisit(r[0] || null); } })
+      .then((r) => { if (live) { setHistAllergy(allAllergies(r)); setLastVisit(r[0] || null); } })
       .catch(() => {});
     return () => { live = false; };
   }, [patientId, role, visitId]);
@@ -834,7 +904,8 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
   const canVitals = VITALS_ROLES.includes(role);
-  const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} visitOpen={visitOpen} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
+  const allergyText = allAllergies(onRecord, notes || [], onRecord.length ? [] : histAllergy);
+  const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={allergyText} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} visitOpen={visitOpen} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
 
   if (noteOnly) {
     if (editor) return noteEditor(onExit);
@@ -853,7 +924,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
         <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>Clinical record</div>
       </div>
       <Err message={error} />
-      <AllergyBanner text={((notes || []).find((n) => n.allergies && String(n.allergies).trim()) || {}).allergies || histAllergy} />
+      <AllergyBanner text={allergyText} />
       <Err message={vitalsError} />
       <VitalsList readings={readings} />
 
@@ -866,7 +937,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
           <div key={n.id} style={{ padding: "9px 0", borderTop: `1px solid ${SUBTLE}`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 600, color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.chief_complaint || "(no complaint recorded)"}</div>
-              <div style={{ fontSize: 11.5, color: n.status === "completed" ? TEAL : RED, fontWeight: 600 }}>
+              <div style={{ fontSize: 11.5, color: n.status === "completed" ? TEAL_TEXT : RED_TEXT, fontWeight: 600 }}>
                 {n.status === "completed" ? <><Lock size={10} /> Completed {fmtDate(n.completed_at)}</> : "Draft"}
                 {n.diagnosis ? <span style={{ color: FAINT, fontWeight: 500 }}> · {n.diagnosis}</span> : null}
               </div>
@@ -916,7 +987,7 @@ export function PatientClinicalHistory({ patientId, user }) {
         <History size={14} /> Clinical history
       </div>
       <Err message={error} />
-      <AllergyBanner text={((rows || []).find((x) => x.allergies && String(x.allergies).trim()) || {}).allergies} />
+      <AllergyBanner text={allAllergies(rows || [])} />
       {rows === null ? <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
         : rows.length === 0 ? <div style={{ fontSize: 13, color: FAINT }}>No completed clinic visits on record yet.</div>
         : rows.map((r) => (

@@ -1,5 +1,11 @@
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const TOKEN_KEY = "clinigram_token";
+const DEVICE_KEY = "clinigram_device";
+
+export const getDeviceCode = () => localStorage.getItem(DEVICE_KEY) || "";
+export const setDeviceCode = (code) => localStorage.setItem(DEVICE_KEY, String(code).trim());
+// Sent only once this device has been registered.
+const deviceHeader = () => (getDeviceCode() ? { "x-clinic-device": getDeviceCode() } : {});
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -70,7 +76,7 @@ function request(method, path, body) {
 }
 
 async function send(method, path, body) {
-  const headers = { "Content-Type": "application/json" };
+  const headers = { "Content-Type": "application/json", ...deviceHeader() };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -90,6 +96,7 @@ async function send(method, path, body) {
     const message = (data && data.error) || `Request failed (${res.status})`;
     const err = new Error(message);
     err.status = res.status;
+    err.deviceRequired = !!data?.deviceRequired;
     throw err;
   }
   return data;
