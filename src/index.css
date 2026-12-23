@@ -31,9 +31,13 @@ body {
 }
 body {
   touch-action: manipulation;
+  overflow-x: hidden;
+}
+/* Buttons and bars don't highlight on a long press; names, numbers and notes can be copied. */
+button,
+nav {
   -webkit-user-select: none;
   user-select: none;
-  overflow-x: hidden;
 }
 /* Let inputs use native touch so the iOS keyboard/caret works properly */
 input,

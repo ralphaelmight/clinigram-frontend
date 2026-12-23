@@ -10,7 +10,7 @@ import {
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
   Type, Contrast, LayoutList, Fingerprint
 } from "lucide-react";
-import { api, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
+import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
 import { watchPresence, watchUse } from "./lib/presence";
 import { getA11y, setA11y, applyA11y } from "./utils/a11y.js";
 import { haptic } from "./lib/haptics";
@@ -23,15 +23,19 @@ import InstallBanner from "./components/InstallBanner";
 import PullToRefresh from "./components/PullToRefresh";
 import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
+import { useModalGuard } from "./utils/useModalGuard";
+import { can } from "./utils/roles";
 import { MoneyHead, MoneyBreakdown } from "./components/Money.jsx";
-import { ClinicalSection, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
+import { ClinicalSection, AllergyNotice, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
 import VisitItemActions from "./components/VisitItemActions.jsx";
 
 /* ----------------------------- brand tokens ----------------------------- */
 
 const RED        = "#e93223";   // brand-red
+const RED_TEXT = "#c4261a";
 const RED_ALT    = "#fc0101";   // brand-red-alt (gradient end)
 const TEAL       = "#5db2b6";   // brand-teal
+const TEAL_TEXT = "#22757a";
 const TEAL_ALT   = "#42b4b8";   // brand-teal-alt (gradient end)
 const WHITE      = "#ffffff";
 const BRAND_DARK = "#17181a";
@@ -41,8 +45,8 @@ const PAGE_BG    = "#ffffff";   // page / screen background
 // Telemed-matched surface: warm off-white that makes neumorphic shadows visible
 const SURFACE    = "#f2f4f8";   // cards, tiles, topbar, nav pill, inputs
 const SUBTLE     = "#f5f7fa";   // hover fills, dividers, chips
-const MUTE       = "#6b7280";   // gray-500
-const FAINT      = "#9ca3af";   // gray-400
+const MUTE       = "#545b66";   // gray-500
+const FAINT      = "#667085";   // gray-400
 const LINE       = "#e5e7eb";   // gray-200
 
 // aliases kept for backward compat with existing code
@@ -74,8 +78,10 @@ const WEEKDAYS = [
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-const fmtNaira = (n) =>
-  "\u20a6" + Number(n || 0).toLocaleString("en-NG", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const fmtNaira = (n) => {
+  const v = Math.round(Number(n || 0));
+  return (v < 0 ? "\u2212\u20a6" : "\u20a6") + Math.abs(v).toLocaleString("en-NG");
+};
 
 const fmtDate = (iso) => {
   const d = new Date(iso);
@@ -224,7 +230,7 @@ function ClinigramWordmarkLight() {
     <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
       <ClinigramMark size={28} />
       <div>
-        <div style={{ fontSize: 15.5, fontWeight: 800, color: RED, lineHeight: 1.1 }}>Clinigram</div>
+        <div style={{ fontSize: 15.5, fontWeight: 800, color: RED_TEXT, lineHeight: 1.1 }}>Clinigram</div>
         <div style={{ fontSize: 9.5, letterSpacing: 1.2, color: MUTE, fontWeight: 700, textTransform: "uppercase" }}>Facility Manager</div>
       </div>
     </div>
@@ -397,7 +403,7 @@ function FAB({ onClick, label = "Add" }) {
       className="fm-fab"
       style={{
         position: "fixed", bottom: 92, right: 18, zIndex: 30,
-        background: `linear-gradient(180deg, #64bcc0 0%, #4ba4a8 100%)`,
+        background: `linear-gradient(180deg, #26838a 0%, #1f6f75 100%)`,
         color: WHITE, border: "none", borderRadius: 28,
         padding: "13px 20px", display: "flex", alignItems: "center", gap: 6,
         fontWeight: 700, fontSize: 14, boxShadow: SHADOW_TEAL,
@@ -409,8 +415,19 @@ function FAB({ onClick, label = "Add" }) {
   );
 }
 
+// Long lists show a page at a time. Pass the search/filter text as `key` so a new search starts at the top.
+function useMore(list, key, step = 40) {
+  const [state, setState] = useState({ key, n: step });
+  const n = state.key === key ? state.n : step;
+  const button = list.length > n
+    ? <GhostButton color={MUTE} onClick={() => setState({ key, n: n + step })}>Show more ({list.length - n} left)</GhostButton>
+    : null;
+  return [list.slice(0, n), button];
+}
+
 function Sheet({ title, onClose, children, onBack }) {
-  const swipe = useSheetSwipe(onClose);
+  const { requestClose, panelProps } = useModalGuard(onClose);
+  const swipe = useSheetSwipe(requestClose);
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -421,10 +438,12 @@ function Sheet({ title, onClose, children, onBack }) {
       data-fm-modal
       className="app-no-print"
       style={{ position: "fixed", inset: 0, background: "rgba(26,26,46,0.45)", zIndex: 50, display: "flex", alignItems: "flex-end" }}
-      onClick={onClose}
+      onClick={requestClose}
       onTouchMove={(e) => e.stopPropagation()}
     >
       <div
+        {...panelProps}
+        aria-label={typeof title === "string" ? title : undefined}
         className="fm-sheet"
         onClick={(e) => e.stopPropagation()}
         style={{
@@ -448,7 +467,7 @@ function Sheet({ title, onClose, children, onBack }) {
             )}
             <div style={{ fontSize: 17, fontWeight: 700, color: INK, letterSpacing: "-0.015em", minWidth: 0 }}>{title}</div>
           </div>
-          <button onClick={onClose} aria-label="Close" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 9, cursor: "pointer", flexShrink: 0, display: "flex" }}>
+          <button onClick={requestClose} aria-label="Close" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 9, cursor: "pointer", flexShrink: 0, display: "flex" }}>
             <X size={18} color={MUTE} />
           </button>
         </div>
@@ -515,7 +534,7 @@ function PrimaryButton({ children, onClick, disabled, color, teal }) {
   const bg = disabled
     ? "#d1d5db"
     : teal
-    ? `linear-gradient(180deg, #64bcc0 0%, #4ba4a8 100%)`
+    ? `linear-gradient(180deg, #26838a 0%, #1f6f75 100%)`
     : `linear-gradient(180deg, #f2402d 0%, #e42a1b 100%)`;
   const shadow = disabled ? "none" : teal ? SHADOW_TEAL : SHADOW_CTA;
   // `color` prop kept for backward compat but gradient takes precedence when not disabled
@@ -550,7 +569,7 @@ function GhostButton({ children, onClick, color = MUTE }) {
 
 function ErrorBanner({ message }) {
   if (!message) return null;
-  return <div style={{ background: `${RED}14`, color: RED, fontSize: 12.5, fontWeight: 600, padding: "10px 14px", borderRadius: 12, marginBottom: 10 }}>{message}</div>;
+  return <div style={{ background: `${RED}14`, color: RED_TEXT, fontSize: 12.5, fontWeight: 600, padding: "10px 14px", borderRadius: 12, marginBottom: 10 }}>{message}</div>;
 }
 
 function EmptyState({ icon, text, sub, col }) {
@@ -576,7 +595,7 @@ function EmptyState({ icon, text, sub, col }) {
 
 function SearchBar({ value, onChange, placeholder }) {
   return (
-    <div style={{ position: "relative", marginBottom: 12 }}>
+    <div data-nodirty style={{ position: "relative", marginBottom: 12 }}>
       <Search size={16} color="#2b7a7e" style={{ position: "absolute", left: 12, top: 13 }} />
       <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, paddingLeft: 36, border: "1.5px solid #2b7a7e" }} />
     </div>
@@ -607,7 +626,7 @@ function RoleBadge({ role }) {
     <span style={{
       fontSize: 10.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999,
       background: admin ? "rgba(233,50,35,0.10)" : "rgba(93,178,182,0.14)",
-      color: admin ? RED : TEAL,
+      color: admin ? RED_TEXT : TEAL_TEXT,
       letterSpacing: "0.01em",
     }}>{role}</span>
   );
@@ -616,7 +635,7 @@ function RoleBadge({ role }) {
 function Avatar({ name, role, size = 38 }) {
   const admin = isAdminTier(role);
   return (
-    <div style={{ width: size, height: size, borderRadius: size / 2, flexShrink: 0, background: admin ? `${RED}18` : `${TEAL}22`, color: admin ? RED : TEAL, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: size * 0.42 }}>
+    <div style={{ width: size, height: size, borderRadius: size / 2, flexShrink: 0, background: admin ? `${RED}18` : `${TEAL}22`, color: admin ? RED_TEXT : TEAL_TEXT, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: size * 0.42 }}>
       {(name || "?").trim().charAt(0).toUpperCase()}
     </div>
   );
@@ -645,7 +664,7 @@ function BottomNav({ tab, setTab, role }) {
         const active = tab === it.id;
         const Icon = it.icon;
         return (
-          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: active ? RED : FAINT, flex: 1, padding: "4px 0", fontFamily: "inherit", position: "relative" }}>
+          <button key={it.id} onClick={() => { haptic(); setTab(it.id); }} style={{ background: "none", border: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer", color: active ? RED_TEXT : FAINT, flex: 1, padding: "4px 0", fontFamily: "inherit", position: "relative" }}>
             <span style={{ width: 44, height: 44, borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", background: SURFACE, boxShadow: active ? SHADOW_INSET : SHADOW_SOFT, transition: "box-shadow 0.18s ease" }}>
               <Icon size={21} strokeWidth={active ? 2.4 : 2} />
             </span>
@@ -715,7 +734,7 @@ function Sidebar({ tab, setTab, currentUser, onSettings, onLogout, waitingCount 
                 <Icon size={17} strokeWidth={active ? 2.4 : 2} />
               </span>
               {it.fullLabel || it.label}
-              {it.count > 0 && <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 700, background: active ? WHITE : RED, color: active ? RED : WHITE, borderRadius: 999, padding: "1px 7px" }}>{it.count}</span>}
+              {it.count > 0 && <span style={{ marginLeft: "auto", fontSize: 11, fontWeight: 700, background: active ? WHITE : RED, color: active ? RED_TEXT : WHITE, borderRadius: 999, padding: "1px 7px" }}>{it.count}</span>}
             </button>
           );
         })}
@@ -789,7 +808,7 @@ function CreateAdminScreen({ onDone }) {
           <Field label="Set a PIN"><Input type="password" inputMode="numeric" maxLength={8} value={pin} onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(""); }} placeholder="At least 4 digits" /></Field>
           <Field label="Confirm PIN"><Input type="password" inputMode="numeric" maxLength={8} value={pin2} onChange={(e) => { setPin2(e.target.value.replace(/\D/g, "")); setError(""); }} /></Field>
         </div>
-        {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
+        {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
         <PrimaryButton onClick={submit} color={RED} disabled={busy}><ShieldCheck size={15} /> {busy ? "Creating..." : "Create Admin account"}</PrimaryButton>
         <div style={{ fontSize: 11, color: FAINT, marginTop: 14, lineHeight: 1.5 }}>
           As Admin, you'll be the only one who can see total revenue figures, manage staff accounts,
@@ -1040,7 +1059,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
           onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
           style={{ textAlign: "center", fontSize: 20, letterSpacing: 6, marginBottom: 10 }} />
-        {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
+        {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
         <PrimaryButton onClick={submit} color={RED} disabled={busy}><Lock size={15} /> {busy ? "Checking..." : "Sign in with PIN"}</PrimaryButton>
       </div>
     </div>
@@ -1106,12 +1125,16 @@ function AuthGate({ onLogin }) {
     }
   }, []);
 
+  const [unregistered, setUnregistered] = useState(false);
+  const [code, setCode] = useState("");
   const loadStaff = useCallback(async (loc) => {
     try {
       const rows = await api.get(`/api/staff?location_id=${loc.id}`);
       setStaffList(rows);
+      setUnregistered(false);
     } catch (e) {
-      setConnErr(true);
+      if (e.deviceRequired) setUnregistered(true);
+      else setConnErr(true);
     }
   }, []);
 
@@ -1128,6 +1151,18 @@ function AuthGate({ onLogin }) {
   if (locations.length === 0) return <CreateAdminScreen onDone={onLogin} />;
   // Multi-branch: show picker first
   if (!branch) return <BranchSelectScreen locations={locations} onPick={setBranch} />;
+  if (unregistered) {
+    return (
+      <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: WHITE }}>
+        <div style={{ width: "100%", maxWidth: 360 }}>
+          <div style={{ fontSize: 18, fontWeight: 700, color: INK, marginBottom: 8 }}>This device isn't registered</div>
+          <div style={{ fontSize: 13.5, color: MUTE, marginBottom: 14, lineHeight: 1.5 }}>Ask an Admin for a device code (Settings, then “Code for another device”) and paste it here.</div>
+          <Field label="Device code"><TextArea value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+          <PrimaryButton color={RED} disabled={!code.trim()} onClick={() => { setDeviceCode(code); loadStaff(branch); }}>Register this device</PrimaryButton>
+        </div>
+      </div>
+    );
+  }
   if (staffList === null) {
     return <BrandLoader onRed label="Loading staff" />;
   }
@@ -1242,7 +1277,7 @@ function StaffCredentials({ staffId, staffRole, currentUser }) {
   return (
     <div style={{ marginTop: 20 }}>
       <div style={{ fontWeight: 700, fontSize: 13, color: MUTE, marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>Credentials</div>
-      {error && <div style={{ color: RED, fontSize: 12, marginBottom: 8 }}>{error}</div>}
+      {error && <div style={{ color: RED_TEXT, fontSize: 12, marginBottom: 8 }}>{error}</div>}
       {loading ? <div role="status" aria-label="Loading"><SkeletonList count={1} /></div> : (
         <>
           {creds.length === 0 && <div style={{ fontSize: 12, color: FAINT, marginBottom: 8 }}>No credentials uploaded yet.</div>}
@@ -1256,26 +1291,26 @@ function StaffCredentials({ staffId, staffRole, currentUser }) {
               {c.issuing_body && <div style={{ fontSize: 11.5, color: MUTE }}>Issued by: {c.issuing_body}</div>}
               {c.expiry_date && <div style={{ fontSize: 11.5, color: MUTE }}>Expires: {c.expiry_date?.slice(0, 10)}</div>}
               {c.verification_status === "rejected" && c.rejection_reason && (
-                <div style={{ fontSize: 11.5, color: RED, marginTop: 4 }}>Rejected: {c.rejection_reason}</div>
+                <div style={{ fontSize: 11.5, color: RED_TEXT, marginTop: 4 }}>Rejected: {c.rejection_reason}</div>
               )}
               {c.verification_status === "verified" && c.verified_by_name && (
                 <div style={{ fontSize: 11, color: FAINT, marginTop: 2 }}>Verified by {c.verified_by_name}</div>
               )}
               {canAdmin && (
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                  <TapButton onClick={() => openDoc(c.id)} style={{ fontSize: 12, color: TEAL, fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}>View document</TapButton>
+                  <TapButton onClick={() => openDoc(c.id)} style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}>View document</TapButton>
                   {c.verification_status === "pending" && (
                     verifyingId === c.id ? (
                       <div style={{ flex: 1 }}>
                         <Input placeholder="Rejection reason (if rejecting)" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} style={{ marginBottom: 6 }} />
                         <div style={{ display: "flex", gap: 8 }}>
-                          <TapButton onClick={() => verify(c.id, "verified")} style={{ fontSize: 12, color: "#fff", background: TEAL, border: "none", borderRadius: 7, padding: "5px 12px", cursor: "pointer", fontWeight: 700 }}>Approve</TapButton>
+                          <TapButton onClick={() => verify(c.id, "verified")} style={{ fontSize: 12, color: "#fff", background: TEAL_TEXT, border: "none", borderRadius: 7, padding: "5px 12px", cursor: "pointer", fontWeight: 700 }}>Approve</TapButton>
                           <TapButton onClick={() => verify(c.id, "rejected")} style={{ fontSize: 12, color: "#fff", background: RED, border: "none", borderRadius: 7, padding: "5px 12px", cursor: "pointer", fontWeight: 700 }}>Reject</TapButton>
                           <button onClick={() => setVerifyingId(null)} style={{ fontSize: 12, color: FAINT, background: "none", border: "none", cursor: "pointer" }}>Cancel</button>
                         </div>
                       </div>
                     ) : (
-                      <button onClick={() => { setVerifyingId(c.id); setRejectionReason(""); }} style={{ fontSize: 12, color: RED, fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}>Review</button>
+                      <button onClick={() => { setVerifyingId(c.id); setRejectionReason(""); }} style={{ fontSize: 12, color: RED_TEXT, fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}>Review</button>
                     )
                   )}
                 </div>
@@ -1305,7 +1340,7 @@ function StaffCredentials({ staffId, staffRole, currentUser }) {
               </div>
             </div>
           ) : (
-            <button onClick={() => setShowUpload(true)} style={{ width: "100%", background: "#EAF8F8", color: TEAL, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", alignItems: "center", gap: 5, marginTop: 4 }}>
+            <button onClick={() => setShowUpload(true)} style={{ width: "100%", background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", alignItems: "center", gap: 5, marginTop: 4 }}>
               <span style={{ fontSize: 16 }}>+</span> Upload credential
             </button>
           )}
@@ -1527,8 +1562,8 @@ function InvestigationRecipeEditor({ service, inventory, onMutate }) {
         </select>
         <Input type="number" min="0" step="any" value={pickQty} onChange={(e) => setPickQty(e.target.value)} style={{ flex: 1 }} />
       </div>
-      <TapButton onClick={addRecipe} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Plus size={14} /> Add consumable</TapButton>
-      {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginTop: 6 }}>{error}</div>}
+      <TapButton onClick={addRecipe} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Plus size={14} /> Add consumable</TapButton>
+      {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginTop: 6 }}>{error}</div>}
     </Field>
   );
 }
@@ -1605,11 +1640,11 @@ function ManageServices({ servicesCol, inventoryCol, onClose }) {
         if (items.length === 0) return null;
         return (
           <div key={cat} style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: TEAL, marginBottom: 6 }}>{cat}</div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: TEAL_TEXT, marginBottom: 6 }}>{cat}</div>
             {items.map((s) => (
               <button key={s.id} onClick={() => openEdit(s)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7, cursor: "pointer", opacity: s.active ? 1 : 0.5 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 600 }}>{s.name}{!s.active ? " (inactive)" : ""}</span>
-                <span style={{ fontSize: 13.5, fontWeight: 700, color: RED }}>{fmtNaira(s.price)}</span>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: RED_TEXT }}>{fmtNaira(s.price)}</span>
               </button>
             ))}
           </div>
@@ -1697,7 +1732,7 @@ function ReportSignature({ onClose }) {
         ) : (
           <div style={{ fontSize: 12.5, color: FAINT }}>No signature image — the report shows the name and title only.</div>
         )}
-        <label style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "#EAF8F8", color: TEAL, border: `1px dashed ${TEAL}`, borderRadius: 12, padding: 11, marginTop: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}>
+        <label style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "#EAF8F8", color: TEAL_TEXT, border: `1px dashed ${TEAL}`, borderRadius: 12, padding: 11, marginTop: 8, cursor: "pointer", fontWeight: 700, fontSize: 13 }}>
           <Plus size={15} /> {sigB64 ? "Replace signature" : "Upload signature"}
           <input type="file" accept="image/*" onChange={onPick} style={{ display: "none" }} />
         </label>
@@ -1715,6 +1750,11 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
   const [newPin2, setNewPin2] = useState("");
   const [pinError, setPinError] = useState("");
   const [wipeConfirm, setWipeConfirm] = useState("");
+  const [wipePin, setWipePin] = useState("");
+  const [wipeError, setWipeError] = useState("");
+  const [wiping, setWiping] = useState(false);
+  const [deviceCode, setShownCode] = useState("");
+  const [deviceNote, setDeviceNote] = useState("");
   const [exporting, setExporting] = useState(false);
   const [branchForm, setBranchForm] = useState({ name: "", address: "" });
   const [branchError, setBranchError] = useState("");
@@ -1744,8 +1784,23 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       a.href = url; a.download = `clinigram-facility-data-${todayISO()}.json`;
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch (e) { /* swallow - could show toast */ }
+    } catch (e) { window.alert(`The export failed: ${e.message}`); }
     finally { setExporting(false); }
+  };
+
+  const registerDevice = async (forThisDevice) => {
+    setDeviceNote(""); setShownCode("");
+    try {
+      const { token } = await api.post("/api/devices/register", {});
+      if (forThisDevice) { setDeviceCode(token); setDeviceNote("This device is registered."); }
+      else setShownCode(token);
+    } catch (e) { setDeviceNote(e.message); }
+  };
+
+  const erase = async () => {
+    setWiping(true); setWipeError("");
+    try { await onWipe(wipePin); window.alert("All records were erased."); onClose(); }
+    catch (e) { setWipeError(e.message); setWiping(false); }
   };
 
   const changeMyPin = async () => {
@@ -1807,12 +1862,12 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{loc.name}</div>
                   {loc.address && <div style={{ fontSize: 12, color: MUTE, marginTop: 2 }}>{loc.address}</div>}
-                  <div style={{ fontSize: 11.5, color: loc.lat ? TEAL : FAINT, marginTop: 3 }}>
+                  <div style={{ fontSize: 11.5, color: loc.lat ? TEAL_TEXT : FAINT, marginTop: 3 }}>
                     {loc.lat ? `Geofence: ${Number(loc.lat).toFixed(4)}, ${Number(loc.lng).toFixed(4)} · ${loc.radius_meters || 300}m · Shift ${(loc.shift_start_time || "08:00").slice(0,5)}` : "No geofence set"}
                   </div>
                 </div>
                 <button onClick={() => { setGeoEdit(loc.id); setGeoError(""); setGeoForm({ lat: loc.lat || "", lng: loc.lng || "", radius_meters: loc.radius_meters || "300", shift_start_time: (loc.shift_start_time || "08:00").slice(0,5) }); }}
-                  style={{ background: "none", border: `1px solid ${LINE}`, borderRadius: 8, padding: "4px 10px", fontSize: 12, color: TEAL, fontWeight: 700, cursor: "pointer", flexShrink: 0 }}>
+                  style={{ background: "none", border: `1px solid ${LINE}`, borderRadius: 8, padding: "4px 10px", fontSize: 12, color: TEAL_TEXT, fontWeight: 700, cursor: "pointer", flexShrink: 0 }}>
                   Configure
                 </button>
               </div>
@@ -1824,7 +1879,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
                     <Field label="Latitude" style={{ flex: 1 }}><Input value={geoForm.lat} onChange={(e) => setGeoForm((f) => ({ ...f, lat: e.target.value }))} placeholder="e.g. 8.4966" /></Field>
                     <Field label="Longitude" style={{ flex: 1 }}><Input value={geoForm.lng} onChange={(e) => setGeoForm((f) => ({ ...f, lng: e.target.value }))} placeholder="e.g. 4.5421" /></Field>
                   </div>
-                  <button onClick={useMyLocation} style={{ fontSize: 12, color: TEAL, fontWeight: 700, background: "none", border: `1px solid ${TEAL}`, borderRadius: 8, padding: "5px 10px", cursor: "pointer", marginBottom: 8 }}>
+                  <button onClick={useMyLocation} style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, background: "none", border: `1px solid ${TEAL}`, borderRadius: 8, padding: "5px 10px", cursor: "pointer", marginBottom: 8 }}>
                     Use my current location
                   </button>
                   <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -1855,7 +1910,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
         <Field label="Current PIN"><Input type="password" inputMode="numeric" value={oldPin} onChange={(e) => setOldPin(e.target.value.replace(/\D/g, ""))} /></Field>
         <Field label="New PIN"><Input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))} /></Field>
         <Field label="Confirm new PIN"><Input type="password" inputMode="numeric" value={newPin2} onChange={(e) => setNewPin2(e.target.value.replace(/\D/g, ""))} /></Field>
-        {pinError && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{pinError}</div>}
+        {pinError && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{pinError}</div>}
         <PrimaryButton onClick={changeMyPin} color={RED}><KeyRound size={15} /> Update PIN</PrimaryButton>
       </Sheet>
     );
@@ -1865,16 +1920,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
     return (
       <Sheet title="Audit log" onClose={onClose} onBack={() => setView("main")}>
         <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>Every action below is attributed to the staff account that performed it, recorded automatically by the server.</div>
-        {auditCol.data.length === 0 ? (
-          <EmptyState col={auditCol} icon={<ScrollText size={36} />} text="No activity logged yet" />
-        ) : (
-          auditCol.data.map((e, i) => (
-            <div key={e.id || i} style={{ padding: "8px 0", borderTop: "1px solid #F1F4F6" }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{e.action}</div>
-              <div style={{ fontSize: 11, color: FAINT }}>{e.by_name || "Unknown"}{e.by_role ? ` (${e.by_role})` : ""} · {fmtDateTime(e.at)}</div>
-            </div>
-          ))
-        )}
+        <AuditList auditCol={auditCol} />
       </Sheet>
     );
   }
@@ -1883,10 +1929,10 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
     return (
       <Sheet title="Privacy & NDPA notice" onClose={onClose} onBack={() => setView("main")}>
         <div style={{ fontSize: 13.5, color: INK, lineHeight: 1.6 }}>
-          <p><b>What we collect.</b> Patient name, hospital number and phone number, recorded for identifying patient folders and supporting care delivery and billing at Clinigram Healthcare.</p>
+          <p><b>What we collect.</b> Patients: name, hospital number, phone, gender, age, family links and allergies; consultation notes, vital signs, investigation results and medical documents; visits, medicines and services received, and payments. Staff: account details, duty roster, attendance with location at sign-in and sign-out, and employment documents.</p>
           <p><b>Lawful basis.</b> Performance of healthcare services and Clinigram's legitimate operational interest, in line with the Nigeria Data Protection Act (NDPA) 2023.</p>
-          <p><b>Who can access it.</b> Staff with an account created by an Admin, over an encrypted connection. PINs are stored as one-way hashes, never in plain text.</p>
-          <p><b>Retention.</b> Records are kept for as long as needed for care continuity and statutory requirements, and can be deleted individually at any time.</p>
+          <p><b>Who can access it.</b> Staff with an account created by an Admin, over an encrypted connection, limited by role. Clinical notes are restricted to clinical roles. Staff names appear on the sign-in screen and the duty roster. PINs are stored as one-way hashes, never in plain text.</p>
+          <p><b>Retention.</b> Records are kept for as long as needed for care continuity and statutory requirements, and patient folders can be removed by an Admin.</p>
           <p><b>Accountability.</b> Every action is logged server-side with the staff member's name, role and a timestamp.</p>
           <p style={{ color: MUTE, fontSize: 12 }}>This in-app notice covers technical safeguards only. Clinigram should also maintain organisational policies (staff training, a designated data protection contact, and incident response steps) to be fully NDPA compliant.</p>
         </div>
@@ -1898,10 +1944,13 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
     return (
       <Sheet title="Erase all data" onClose={onClose} onBack={() => setView("main")}>
         <div style={{ fontSize: 13.5, color: INK, marginBottom: 12, lineHeight: 1.5 }}>
-          This permanently deletes all inventory, finance, patient, dispensation, restock, reconciliation and visit (including payments) records on the server. Staff accounts and the price list are kept. This cannot be undone. Type <b>DELETE</b> to confirm.
+          This permanently deletes all inventory, finance, patient, dispensation, restock, reconciliation and visit (including payments) records for <b>every branch</b>. Staff accounts and the price list are kept. This cannot be undone. Export the data first. Then type <b>DELETE</b> and your PIN.
         </div>
-        <Input value={wipeConfirm} onChange={(e) => setWipeConfirm(e.target.value)} placeholder="DELETE" />
-        <PrimaryButton color={RED} disabled={wipeConfirm !== "DELETE"} onClick={() => { onWipe(); onClose(); }}><Eraser size={15} /> Erase everything</PrimaryButton>
+        <ErrorBanner message="At present the server refuses this, because clinical records are linked to patients and visits. Nothing will be erased." />
+        <ErrorBanner message={wipeError} />
+        <Field label="Type DELETE"><Input value={wipeConfirm} onChange={(e) => setWipeConfirm(e.target.value)} placeholder="DELETE" /></Field>
+        <Field label="Your PIN"><Input type="password" inputMode="numeric" value={wipePin} onChange={(e) => setWipePin(e.target.value.replace(/\D/g, ""))} /></Field>
+        <PrimaryButton color={RED} disabled={wipeConfirm !== "DELETE" || !wipePin || wiping} onClick={erase}><Eraser size={15} /> {wiping ? "Erasing..." : "Erase everything"}</PrimaryButton>
       </Sheet>
     );
   }
@@ -1924,7 +1973,11 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label="Privacy & NDPA notice" onClick={() => setView("privacy")} />
       {isAdmin && <SettingsRow icon={<ScrollText size={16} color={RED} />} label="Audit log" onClick={() => setView("audit")} />}
       {isAdmin && <SettingsRow icon={<Download size={16} color={TEAL} />} label={exporting ? "Exporting..." : "Export all data (.json)"} onClick={exportData} />}
-      {isAdmin && <SettingsRow icon={<Eraser size={16} color={RED} />} label="Erase all data" onClick={() => setView("wipe")} danger />}
+      {isAdmin && <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label={getDeviceCode() ? "Register this device again" : "Register this device"} onClick={() => registerDevice(true)} />}
+      {isAdmin && <SettingsRow icon={<KeyRound size={16} color={TEAL} />} label="Code for another device" onClick={() => registerDevice(false)} />}
+      {deviceNote && <div role="status" style={{ fontSize: 12.5, color: MUTE, margin: "6px 0" }}>{deviceNote}</div>}
+      {deviceCode && <Field label="Copy this code to the other device. Anyone with it can register a device, so send it privately."><TextArea readOnly value={deviceCode} onFocus={(e) => e.target.select()} /></Field>}
+      {currentUser.role === "Super Admin" && <SettingsRow icon={<Eraser size={16} color={RED} />} label="Erase all data" onClick={() => setView("wipe")} danger />}
       <div style={{ margin: "14px 0 4px", fontSize: 11, fontWeight: 700, color: MUTE, letterSpacing: "0.06em", textTransform: "uppercase" }}>Accessibility</div>
       <SettingsRow icon={<Type size={16} color={TEAL} />} label="Smaller text" right={
         <div onClick={() => toggleA11y("smallText")} style={{ width: 40, height: 22, borderRadius: 11, background: a11y.smallText ? TEAL : "#d1d5db", display: "flex", alignItems: "center", padding: "0 2px", cursor: "pointer", transition: "background 0.2s" }}>
@@ -1939,6 +1992,29 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       <SettingsRow icon={<LogOut size={16} color={MUTE} />} label="Switch user / sign out" onClick={onLogout} />
       <div style={{ fontSize: 11, color: FAINT, marginTop: 14, textAlign: "center" }}>Connected to your facility's online server.</div>
     </Sheet>
+  );
+}
+
+function AuditList({ auditCol }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const found = auditCol.data.filter((e) => !q || `${e.action} ${e.by_name || ""} ${e.by_role || ""} ${fmtDateTime(e.at)}`.toLowerCase().includes(q));
+  const [shown, moreButton] = useMore(found, q, 60);
+  return (
+    <>
+      <SearchBar value={query} onChange={setQuery} placeholder="Search action, staff name or date..." />
+      {found.length === 0 ? (
+        <EmptyState col={auditCol} icon={<ScrollText size={36} />} text={q ? "No matching entry" : "No activity logged yet"} />
+      ) : (
+        shown.map((e, i) => (
+          <div key={e.id || i} style={{ padding: "8px 0", borderTop: "1px solid #F1F4F6" }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{e.action}</div>
+            <div style={{ fontSize: 11, color: FAINT }}>{e.by_name || "Unknown"}{e.by_role ? ` (${e.by_role})` : ""} · {fmtDateTime(e.at)}</div>
+          </div>
+        ))
+      )}
+      {moreButton}
+    </>
   );
 }
 
@@ -1959,7 +2035,7 @@ function SettingsRow({ icon, label, onClick, danger, right }) {
   return (
     <TapButton onClick={onClick} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "13px 14px", marginBottom: 9, cursor: "pointer" }}>
       <div style={{ width: 30, height: 30, borderRadius: 9, background: "#F6F7F8", display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</div>
-      <span style={{ fontSize: 14, fontWeight: 600, color: danger ? RED : INK, flex: 1, textAlign: "left" }}>{label}</span>
+      <span style={{ fontSize: 14, fontWeight: 600, color: danger ? RED_TEXT : INK, flex: 1, textAlign: "left" }}>{label}</span>
       {right || <ChevronRight size={16} color={FAINT} />}
     </TapButton>
   );
@@ -2002,8 +2078,8 @@ function AttendanceCard({ currentUser, roster = [] }) {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600 }}>
                 {r.staff_name}
-                {late && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: RED, background: "#FEECEC", borderRadius: 5, padding: "1px 6px" }}>LATE</span>}
-                {!r.logout_at && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: TEAL, background: "#E7F5F5", borderRadius: 5, padding: "1px 6px" }}>IN</span>}
+                {late && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: RED_TEXT, background: "#FEECEC", borderRadius: 5, padding: "1px 6px" }}>LATE</span>}
+                {!r.logout_at && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: TEAL_TEXT, background: "#E7F5F5", borderRadius: 5, padding: "1px 6px" }}>IN</span>}
               </div>
               <div style={{ fontSize: 11.5, color: FAINT }}>
                 {r.staff_role}{r.location_name ? ` · ${r.location_name}` : ""}{duty ? ` · ${fmtDutyTime(duty.start_time)}–${fmtDutyTime(duty.end_time)}` : ""} · In {fmtTime(r.login_at)}
@@ -2018,6 +2094,13 @@ function AttendanceCard({ currentUser, roster = [] }) {
 }
 
 /* ----------------------------- Dashboard ----------------------------- */
+
+// "Dr Ada Obi" is greeted as "Dr Ada", not "Dr".
+function greetingName(name) {
+  const [first, second] = String(name || "").trim().split(/\s+/);
+  return second && /^(dr|mr|mrs|ms|miss|nurse|pharm|prof|chief|alhaji|alhaja|pastor|matron)\.?$/i.test(first) ? `${first} ${second}` : first;
+}
+const canWriteMedicalDocs = (user) => user.role === "Doctor" || user.role === "Super Admin";
 
 function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transactionsCol, staffCol, rosterCol, locations = [], summary, setTab, onSettings, currentUser, onMutate, showWaitingButton, waitingCount }) {
   const isAdmin = isAdminTier(currentUser.role);
@@ -2043,7 +2126,7 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
       {showPriceList && <PriceListViewSheet services={servicesCol?.data || []} onClose={() => setShowPriceList(false)} />}
       {showRoster && !editRoster && <StaffRosterViewSheet rosterCol={rosterCol} onClose={() => setShowRoster(false)} onEdit={canEditRoster(currentUser) ? () => setEditRoster(true) : undefined} />}
       {editRoster && canEditRoster(currentUser) && <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={() => { setEditRoster(false); setShowRoster(false); }} />}
-      <TopBar title={`Good day, ${currentUser.name.split(" ")[0]}`} subtitle={`${currentUser.role} \u00b7 ${summary ? summary.label : ""}`} onSettings={onSettings} />
+      <TopBar title={`Good day, ${greetingName(currentUser.name)}`} subtitle={`${currentUser.role} \u00b7 ${summary ? summary.label : ""}`} onSettings={onSettings} />
       <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 8 }}>
         {isAdmin
           ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" value={fmtNaira(summary?.revenue)} sub="this week" />
@@ -2061,14 +2144,14 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         <Stat icon={<Package size={15} color={TEAL} />} color={TEAL} label="Low stock" value={lowStock.length} sub="items need reorder" />
       </div>
 
-      <div style={{ fontSize: 14, fontWeight: 700, color: RED, marginBottom: 8 }}>Quick actions</div>
+      <div style={{ fontSize: 14, fontWeight: 700, color: RED_TEXT, marginBottom: 8 }}>Quick actions</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         {canGenerateResults(currentUser) && <QuickAction icon={<FileText size={18} />} label="Lab report" onClick={() => { haptic(); setShowLabReport(true); }} tone="red" />}
-        <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />
+        {canWriteMedicalDocs(currentUser) && <QuickAction icon={<ScrollText size={18} />} label="Medical report" onClick={() => { haptic(); setShowMedicalReport(true); }} tone="teal" />}
       </div>
       {showWaitingButton && (
         <button className="neu-press" onClick={() => { haptic(); setTab("waiting"); }} style={{ width: "100%", marginTop: 10, background: SURFACE, border: "none", borderRadius: 999, padding: "10px 14px 10px 10px", display: "flex", alignItems: "center", gap: 10, cursor: "pointer", boxShadow: SHADOW_SOFT, fontFamily: "inherit" }}>
-          <span style={{ width: 34, height: 34, borderRadius: 999, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Armchair size={17} /></span>
+          <span style={{ width: 34, height: 34, borderRadius: 999, background: `${TEAL}1a`, color: TEAL_TEXT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Armchair size={17} /></span>
           <span style={{ fontSize: 13, fontWeight: 600, color: INK }}>Waiting room</span>
           {waitingCount > 0 && <span style={{ fontSize: 11.5, fontWeight: 700, background: RED, color: WHITE, borderRadius: 999, padding: "2px 9px", marginLeft: "auto" }}>{waitingCount} waiting</span>}
           <ChevronRight size={17} color={FAINT} style={{ marginLeft: waitingCount > 0 ? 0 : "auto" }} />
@@ -2133,8 +2216,8 @@ function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, patients
 
 function QuickAction({ icon, label, onClick, tone = "teal", small = false }) {
   const chipColors = {
-    teal: { bg: `${TEAL}1a`, color: TEAL },
-    red: { bg: `${RED}18`, color: RED },
+    teal: { bg: `${TEAL}1a`, color: TEAL_TEXT },
+    red: { bg: `${RED}18`, color: RED_TEXT },
     ink: { bg: `${INK}12`, color: INK },
   };
   const chip = chipColors[tone] || chipColors.teal;
@@ -2173,7 +2256,7 @@ function PriceListViewSheet({ services = [], onClose }) {
         return (
           <div key={cat} style={{ marginBottom: 8 }}>
             <button onClick={() => toggle(cat)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "11px 12px", cursor: "pointer", fontFamily: "inherit" }}>
-              <span style={{ fontSize: 13.5, fontWeight: 700, color: TEAL }}>{cat} <span style={{ color: FAINT, fontWeight: 600 }}>({items.length})</span></span>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: TEAL_TEXT }}>{cat} <span style={{ color: FAINT, fontWeight: 600 }}>({items.length})</span></span>
               <ChevronRight size={16} color={MUTE} style={{ transform: isOpen ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
             </button>
             {isOpen && (
@@ -2181,7 +2264,7 @@ function PriceListViewSheet({ services = [], onClose }) {
                 {items.map((s) => (
                   <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7 }}>
                     <span style={{ fontSize: 13.5, fontWeight: 600 }}>{s.name}</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 700, color: RED }}>{fmtNaira(s.price)}</span>
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: RED_TEXT }}>{fmtNaira(s.price)}</span>
                   </div>
                 ))}
               </div>
@@ -2222,7 +2305,7 @@ function PeriodNav({ label, onPrev, onNext, onToday, unit }) {
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
       <button type="button" onClick={onPrev} aria-label={`Previous ${unit}`} style={arrow}><ChevronLeft size={16} color={MUTE} /></button>
       <div style={{ flex: 1, textAlign: "center", fontSize: 13.5, fontWeight: 700, color: INK }}>{label}</div>
-      <button type="button" onClick={onToday} style={{ ...arrow, padding: "8px 10px", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700, color: TEAL }}>Today</button>
+      <button type="button" onClick={onToday} style={{ ...arrow, padding: "8px 10px", fontFamily: "inherit", fontSize: 11.5, fontWeight: 700, color: TEAL_TEXT }}>Today</button>
       <button type="button" onClick={onNext} aria-label={`Next ${unit}`} style={arrow}><ChevronRight size={16} color={MUTE} /></button>
     </div>
   );
@@ -2287,7 +2370,7 @@ function MonthGrid({ roster, date, setDate }) {
               display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between",
               background: active ? RED : WHITE, border: `1.5px solid ${active ? RED : d === today ? RED : LINE}`,
             }}>
-              <span style={{ fontSize: 13, fontWeight: 800, color: active ? WHITE : d === today ? RED : INK }}>{i + 1}</span>
+              <span style={{ fontSize: 13, fontWeight: 800, color: active ? WHITE : d === today ? RED_TEXT : INK }}>{i + 1}</span>
               <span style={{
                 fontSize: 10, fontWeight: 700, borderRadius: 999, padding: "1px 6px", visibility: count ? "visible" : "hidden",
                 background: active ? "rgba(255,255,255,0.25)" : "rgba(93,178,182,0.18)", color: active ? WHITE : "#2f7f83",
@@ -2306,7 +2389,7 @@ function ViewToggle({ view, setView }) {
       {[["week", "Week"], ["month", "Month"]].map(([key, label]) => (
         <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key} style={{
           flex: 1, padding: "8px 0", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700,
-          background: view === key ? WHITE : "transparent", color: view === key ? RED : MUTE,
+          background: view === key ? WHITE : "transparent", color: view === key ? RED_TEXT : MUTE,
           boxShadow: view === key ? "0 1px 4px rgba(26,26,46,0.14)" : "none",
         }}>{label}</button>
       ))}
@@ -2336,7 +2419,7 @@ function DatePicker({ mainDate, picked, setPicked }) {
           return (
             <button key={d} type="button" disabled={d === mainDate} onClick={() => toggle(d)} aria-pressed={on} aria-label={showDate(d, { weekday: "long", day: "numeric", month: "long" })} style={{
               minWidth: 0, minHeight: 38, borderRadius: 9, cursor: d === mainDate ? "default" : "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 800,
-              background: on ? TEAL : WHITE, color: on ? WHITE : INK, border: `1.5px solid ${on ? TEAL : LINE}`,
+              background: on ? TEAL_TEXT : WHITE, color: on ? WHITE : INK, border: `1.5px solid ${on ? TEAL : LINE}`,
             }}>{i + 1}</button>
           );
         })}
@@ -2346,7 +2429,7 @@ function DatePicker({ mainDate, picked, setPicked }) {
 }
 
 function MatronBadge() {
-  return <span style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: TEAL, color: WHITE, flexShrink: 0 }}>Matron</span>;
+  return <span style={{ fontSize: 10.5, fontWeight: 700, padding: "3px 10px", borderRadius: 999, background: TEAL_TEXT, color: WHITE, flexShrink: 0 }}>Matron</span>;
 }
 
 // Format a Postgres TIME ("08:00:00") as "8:00am".
@@ -2407,7 +2490,7 @@ function RosterBrowser({ roster, showAttendance = false }) {
             : !a ? { label: "Not in yet", color: FAINT }
             : a.logout_at ? { label: `Out ${fmtClock(a.logout_at)}`, color: MUTE }
             : late != null && late > 0 ? { label: `In ${fmtClock(a.login_at)} · ${late}m late`, color: "#b45309" }
-            : { label: `In ${fmtClock(a.login_at)}`, color: TEAL };
+            : { label: `In ${fmtClock(a.login_at)}`, color: TEAL_TEXT };
           return (
             <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "9px 12px", marginBottom: 7 }}>
               <Avatar name={r.staff_name} role={r.staff_role} size={32} />
@@ -2514,7 +2597,7 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
             <div style={{ fontWeight: 700, fontSize: 13 }}>{r.staff_name}</div>
             <div style={{ fontSize: 11, color: FAINT }}>{dutyLabel(r)}</div>
           </div>
-          <TapButton onClick={() => removeOne(r.id)} aria-label={`Remove ${r.staff_name}`} style={{ background: `${RED}12`, color: RED, border: "none", borderRadius: 9, padding: 6, cursor: "pointer", display: "flex" }}><X size={15} /></TapButton>
+          <TapButton onClick={() => removeOne(r.id)} aria-label={`Remove ${r.staff_name}`} style={{ background: `${RED}12`, color: RED_TEXT, border: "none", borderRadius: 9, padding: 6, cursor: "pointer", display: "flex" }}><X size={15} /></TapButton>
         </div>
       ))}
       <div style={{ marginTop: 6, padding: 12, background: "#F7F9FA", borderRadius: 12, border: `1px solid ${LINE}` }}>
@@ -2541,7 +2624,7 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
         {moreDates && <DatePicker key={date} mainDate={date} picked={picked} setPicked={setPicked} />}
         {/* Messages sit next to the button, so they are on screen when it is pressed. */}
         <ErrorBanner message={error} />
-        {saved && <div role="status" style={{ fontSize: 12.5, fontWeight: 700, color: TEAL, marginBottom: 8 }}>{saved}</div>}
+        {saved && <div role="status" style={{ fontSize: 12.5, fontWeight: 700, color: TEAL_TEXT, marginBottom: 8 }}>{saved}</div>}
         <PrimaryButton color={TEAL} onClick={add} disabled={busy || !addStaff}><Plus size={16} /> {dates.length > 1 ? `Add to ${dates.length} dates` : "Add to roster"}</PrimaryButton>
       </div>
     </Sheet>
@@ -2574,7 +2657,7 @@ function RestockSheet({ item, restocksCol, onClose }) {
       <Field label={`Quantity received (${item.unit})`}><Input type="number" value={qty} onChange={(e) => { setQty(e.target.value); setError(""); }} placeholder="0" autoFocus /></Field>
       <Field label="Unit cost (₦, optional)"><Input type="number" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="0" /></Field>
       <Field label="Supplier (optional)"><Input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="e.g. MedPlus Distributors" /></Field>
-      {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
+      {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
       <PrimaryButton onClick={submit} color={TEAL} disabled={busy}><PackagePlus size={16} /> {busy ? "Saving..." : "Confirm restock"}</PrimaryButton>
     </Sheet>
   );
@@ -2618,8 +2701,28 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
   const isPharmacy = (item) => (item.category || "").toLowerCase() === "pharmacy";
   const tabItems = inventory.filter((i) => tab === "pharmacy" ? isPharmacy(i) : !isPharmacy(i));
   const filtered = tabItems.filter((i) => i.name.toLowerCase().includes(query.toLowerCase()));
+  const [shown, moreButton] = useMore(filtered, `${tab}|${query}`);
+  const canAdd = can(currentUser, "stock.add");
+  const canCorrect = can(currentUser, "stock.correct");
+  const [adjust, setAdjust] = useState({ delta: "", reason: "" });
+  const current = inventory.find((i) => i.id === sheet);
+
+  const doAdjust = async () => {
+    const delta = Number(adjust.delta);
+    if (!delta || !adjust.reason.trim()) { setError("Enter a number (use a minus sign to take away) and a reason."); return; }
+    setBusy(true); setError("");
+    try {
+      const r = await api.post(`/api/inventory/${sheet}/adjust`, { delta, reason: adjust.reason });
+      await inventoryCol.refresh();
+      setForm((f) => ({ ...f, quantity: r.quantity }));
+      setAdjust({ delta: "", reason: "" });
+      showSaved();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
 
   const openEdit = (item) => {
+    setAdjust({ delta: "", reason: "" });
     setForm({
       name: item.name, category: item.category, quantity: item.quantity, unit: item.unit,
       reorderLevel: item.reorder_level, costPrice: item.cost_price, sellingPrice: item.selling_price,
@@ -2639,13 +2742,17 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
     setBusy(true);
     try {
       const body = { ...form, phone: form.phone ? cleanPhone(form.phone) : form.phone };
+      const { quantity, ...details } = body; // the count is changed only by restock, dispensing or Adjust
       if (sheet === "add") await create(body);
-      else await update(sheet, body);
+      else await update(sheet, details);
       setSheet(null);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
-  const removeItem = async (id) => { try { await remove(id); setSheet(null); } catch (e) { setError(e.message); } };
+  const removeItem = async (id) => {
+    if (!window.confirm(`Remove "${current?.name || "this item"}" from stock? This can't be undone.`)) return;
+    try { await remove(id); setSheet(null); } catch (e) { setError(e.message); }
+  };
 
   const pharmacyCount = inventory.filter(isPharmacy).length;
   const consumablesCount = inventory.length - pharmacyCount;
@@ -2665,7 +2772,7 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
   const expiring = summary?.expiringItems || [];
 
   return (
-    <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+    <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Stock" subtitle={inventoryCol.loaded ? `${inventory.length} items tracked` : "Loading..."} />
       <div style={{ marginTop: 12 }}>
         <div style={{ display: "flex", background: LINE, borderRadius: 12, padding: 3, gap: 2, marginBottom: 8 }}>
@@ -2674,35 +2781,35 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
         </div>
         <div style={{ display: "flex", gap: 8, marginBottom: 4, alignItems: "center" }}>
           <div style={{ flex: 1 }}><SearchBar value={query} onChange={setQuery} placeholder={`Search ${tab === "pharmacy" ? "pharmacy" : "consumables"}...`} /></div>
-          <button onClick={() => setShowRestockHistory(true)} style={{ background: "#F2F3F4", color: MUTE, border: "none", borderRadius: 12, padding: "11px 14px", fontWeight: 700, fontSize: 13.5, cursor: "pointer", flexShrink: 0 }}><PackagePlus size={15} /></button>
+          <button onClick={() => setShowRestockHistory(true)} aria-label="Restock history" title="Restock history" style={{ background: "#F2F3F4", color: MUTE, border: "none", borderRadius: 12, padding: "11px 14px", fontWeight: 700, fontSize: 13.5, cursor: "pointer", flexShrink: 0 }}><PackagePlus size={15} /></button>
         </div>
 
         {expiring.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><CalendarClock size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED }}>Expiring soon</div></div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><CalendarClock size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Expiring soon</div></div>
             {expiring.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
-                <span>{i.name}</span><span style={{ fontWeight: 700, color: RED }}>{i.daysLeft < 0 ? "Expired" : `${i.daysLeft}d left`}</span>
+                <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.daysLeft < 0 ? "Expired: pull from shelf" : `${i.daysLeft}d left`}</span>
               </div>
             ))}
-            {expiring.length > 4 && <div style={{ fontSize: 12, color: TEAL, fontWeight: 700, marginTop: 6 }}>+{expiring.length - 4} more</div>}
+            {expiring.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{expiring.length - 4} more</div>}
           </Card>
         )}
         {lowStock.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><AlertTriangle size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED }}>Low stock alert</div></div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><AlertTriangle size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Low stock alert</div></div>
             {lowStock.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
-                <span>{i.name}</span><span style={{ fontWeight: 700, color: RED }}>{i.quantity} {i.unit} left</span>
+                <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.quantity} {i.unit} left</span>
               </div>
             ))}
-            {lowStock.length > 4 && <div style={{ fontSize: 12, color: TEAL, fontWeight: 700, marginTop: 6 }}>+{lowStock.length - 4} more</div>}
+            {lowStock.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{lowStock.length - 4} more</div>}
           </Card>
         )}
         {filtered.length === 0 ? (
           <EmptyState col={inventoryCol} icon={<Package size={40} />} text="No items yet" sub={`Tap + Add item to add ${tab === "pharmacy" ? "pharmacy stock" : "consumables"}`} />
         ) : (
-          filtered.map((item) => {
+          shown.map((item) => {
             const low = Number(item.quantity) <= Number(item.reorder_level || 0);
             const exp = daysUntil(item.expiry_date);
             const expired = exp !== null && exp < 0;
@@ -2713,28 +2820,30 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14.5 }}>{item.name}</div>
                     <div style={{ fontSize: 12, color: FAINT, marginTop: 2 }}>{item.category} · updated {fmtDate(item.updated_at)}</div>
-                    {item.sellable_online && <div style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10.5, fontWeight: 700, color: TEAL, background: "#E7F5F5", padding: "2px 7px", borderRadius: 6, marginTop: 4 }}>Online{item.requires_prescription ? " \u00b7 Rx" : ""}</div>}
-                    {(expired || expiringSoon) && <div style={{ fontSize: 11, color: RED, fontWeight: 700, marginTop: 3, display: "flex", alignItems: "center", gap: 4 }}><AlertOctagon size={11} /> {expired ? "Expired" : `Expires in ${exp}d`}</div>}
+                    {item.sellable_online && <div style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10.5, fontWeight: 700, color: TEAL_TEXT, background: "#E7F5F5", padding: "2px 7px", borderRadius: 6, marginTop: 4 }}>Online{item.requires_prescription ? " \u00b7 Rx" : ""}</div>}
+                    {(expired || expiringSoon) && <div style={{ fontSize: 11, color: RED_TEXT, fontWeight: 700, marginTop: 3, display: "flex", alignItems: "center", gap: 4 }}><AlertOctagon size={11} /> {expired ? "Expired" : `Expires in ${exp}d`}</div>}
                   </div>
                   <div style={{ textAlign: "right" }}>
-                    <div style={{ fontWeight: 700, color: low ? RED : INK, fontSize: 15 }}>{item.quantity} <span style={{ fontSize: 11, color: FAINT, fontWeight: 500 }}>{item.unit}</span></div>
-                    {low && <div style={{ fontSize: 10.5, color: RED, fontWeight: 700 }}>Reorder now</div>}
+                    <div style={{ fontWeight: 700, color: low ? RED_TEXT : INK, fontSize: 15 }}>{item.quantity} <span style={{ fontSize: 11, color: FAINT, fontWeight: 500 }}>{item.unit}</span></div>
+                    {low && <div style={{ fontSize: 10.5, color: RED_TEXT, fontWeight: 700 }}>Reorder now</div>}
                   </div>
                 </div>
               </Card>
             );
           })
         )}
+        {moreButton}
       </div>
-      <FAB onClick={openAdd} label="Add item" />
+      {canAdd && <FAB onClick={openAdd} label="Add item" />}
 
       {sheet && (
-        <Sheet title={sheet === "add" ? "Add stock item" : "Edit stock item"} onClose={() => setSheet(null)}>
+        <Sheet title={sheet === "add" ? "Add stock item" : canCorrect ? "Edit stock item" : "Stock item"} onClose={() => setSheet(null)}>
           <ErrorBanner message={error} />
+          <fieldset disabled={sheet !== "add" && !canCorrect} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <Field label="Item name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Paracetamol 500mg" /></Field>
           <Field label="Category"><Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} options={["Pharmacy", "Consumable", "Lab Reagent", "Equipment"]} /></Field>
           <div style={{ display: "flex", gap: 10 }}>
-            <Field label="Quantity" style={{ flex: 1 }}><Input type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="0" /></Field>
+            <Field label={sheet === "add" ? "Quantity" : "In stock now"} style={{ flex: 1 }}><Input type="number" min="0" value={form.quantity} readOnly={sheet !== "add"} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="0" style={sheet === "add" ? undefined : { background: SUBTLE }} /></Field>
             <Field label="Unit" style={{ flex: 1 }}><Select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} options={UNITS} /></Field>
           </div>
           <Field label="Reorder level (alert when at/below this)"><Input type="number" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })} placeholder="e.g. 10" /></Field>
@@ -2744,16 +2853,27 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
             <Field label="Selling price (₦)" style={{ flex: 1 }}><Input type="number" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} placeholder="0" /></Field>
           </div>
           <div style={{ marginBottom: 12, padding: "8px 12px", background: "#F7F9FA", borderRadius: 12, border: `1px solid ${LINE}` }}>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: TEAL, letterSpacing: 0.4 }}>ONLINE PHARMACY</div>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: TEAL_TEXT, letterSpacing: 0.4 }}>ONLINE PHARMACY</div>
             <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 2 }}>Controls the Clinigram Telemedicine app</div>
             <ToggleRow label="Sell online" sub="Show this item in the telemedicine pharmacy" on={!!form.sellableOnline} onChange={(v) => setForm({ ...form, sellableOnline: v })} />
             {form.sellableOnline && (
               <ToggleRow label="Needs prescription" sub="Require a prescription to order online" on={!!form.requiresPrescription} onChange={(v) => setForm({ ...form, requiresPrescription: v })} />
             )}
           </div>
-          <PrimaryButton onClick={save} disabled={busy}><Save size={16} /> {busy ? "Saving..." : "Save item"}</PrimaryButton>
-          {sheet !== "add" && <GhostButton color={TEAL} onClick={() => { setRestockFor(inventory.find((i) => i.id === sheet)); setSheet(null); }}><PackagePlus size={14} /> Restock this item</GhostButton>}
-          {sheet !== "add" && <GhostButton onClick={() => removeItem(sheet)} color={RED}><Trash2 size={14} /> Remove item</GhostButton>}
+          </fieldset>
+          {(sheet === "add" || canCorrect) && <PrimaryButton onClick={save} disabled={busy}><Save size={16} /> {busy ? "Saving..." : "Save item"}</PrimaryButton>}
+          {sheet !== "add" && canCorrect && (
+            <div style={{ marginTop: 12, padding: "10px 12px", border: `1px solid ${LINE}`, borderRadius: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Adjust count (damaged, expired, miscounted)</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Input type="number" aria-label="Number to add or take away" value={adjust.delta} onChange={(e) => setAdjust({ ...adjust, delta: e.target.value })} placeholder="e.g. -5" style={{ width: 90 }} />
+                <Input aria-label="Reason" value={adjust.reason} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value })} placeholder="Reason" />
+              </div>
+              <GhostButton color={TEAL} onClick={doAdjust}>Apply adjustment</GhostButton>
+            </div>
+          )}
+          {sheet !== "add" && canAdd && <GhostButton color={TEAL} onClick={() => { setRestockFor(inventory.find((i) => i.id === sheet)); setSheet(null); }}><PackagePlus size={14} /> Restock this item</GhostButton>}
+          {sheet !== "add" && can(currentUser, "stock.delete") && <GhostButton onClick={() => removeItem(sheet)} color={RED}><Trash2 size={14} /> Remove item</GhostButton>}
         </Sheet>
       )}
 
@@ -2772,6 +2892,16 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [takings, setTakings] = useState(null);
+  useEffect(() => { api.get("/api/reconciliations/today").then(setTakings).catch(() => {}); }, []);
+  const breakdown = (t) => t && (
+    <>
+      <Row label="Cash received today" value={fmtNaira(t.cash)} color={TEAL} />
+      <Row label="Bank transfers (not in the drawer)" value={fmtNaira(t.transfer)} />
+      <Row label="Card (not in the drawer)" value={fmtNaira(t.card)} />
+      {t.unspecified !== 0 && <Row label="Method not recorded" value={fmtNaira(t.unspecified)} color={RED} />}
+    </>
+  );
 
   const save = async () => {
     if (actualCash === "") return;
@@ -2793,7 +2923,7 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
             <div key={r.id} style={{ padding: "10px 0", borderTop: `1px solid #F1F4F6` }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtDate(r.date)}</div>
-                <div style={{ fontWeight: 700, fontSize: 13.5, color: Number(r.difference) === 0 ? TEAL : RED }}>{Number(r.difference) > 0 ? "+" : ""}{fmtNaira(r.difference)}</div>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: Number(r.difference) === 0 ? TEAL_TEXT : RED_TEXT }}>{Number(r.difference) > 0 ? "+" : ""}{fmtNaira(r.difference)}</div>
               </div>
               <div style={{ fontSize: 12, color: MUTE }}>Expected {fmtNaira(r.expected_revenue)} · Counted {fmtNaira(r.actual_cash)} · {r.recorded_by_name}</div>
               {r.note && <div style={{ fontSize: 12, color: FAINT, marginTop: 2 }}>{r.note}</div>}
@@ -2806,21 +2936,22 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
 
   return (
     <Sheet title="Daily cash reconciliation" onClose={onClose}>
-      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 12 }}>Compares today's logged revenue against the cash actually counted at close of day.</div>
+      <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 12 }}>Compares the cash received today with the cash actually counted at close of day. Transfers and card payments are listed but not expected in the drawer.</div>
       {error && <ErrorBanner message={error} />}
       {result ? (
         <>
           <Card style={{ marginBottom: 12 }}>
-            <Row label="Expected revenue today" value={fmtNaira(result.expectedRevenue)} color={TEAL} />
+            {result.takings ? breakdown(result.takings) : <Row label="Expected today" value={fmtNaira(result.expectedRevenue)} color={TEAL} />}
             <Row label="Cash counted" value={fmtNaira(result.actualCash)} />
           </Card>
-          <div style={{ textAlign: "center", fontWeight: 800, fontSize: 16, color: Number(result.difference) === 0 ? TEAL : RED, marginBottom: 14 }}>
+          <div style={{ textAlign: "center", fontWeight: 800, fontSize: 16, color: Number(result.difference) === 0 ? TEAL_TEXT : RED_TEXT, marginBottom: 14 }}>
             {Number(result.difference) === 0 ? "Balanced" : Number(result.difference) > 0 ? `+${fmtNaira(result.difference)} surplus` : `${fmtNaira(result.difference)} shortfall`}
           </div>
           <PrimaryButton color={RED} onClick={onClose}>Done</PrimaryButton>
         </>
       ) : (
         <>
+          {takings && <Card style={{ marginBottom: 12 }}>{breakdown(takings)}</Card>}
           <Field label="Actual cash counted (₦)"><Input type="number" value={actualCash} onChange={(e) => setActualCash(e.target.value)} placeholder="0" autoFocus /></Field>
           <Field label="Note (optional)"><TextArea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Any explanation for the difference" /></Field>
           <PrimaryButton onClick={save} color={RED} disabled={actualCash === "" || busy}><Banknote size={16} /> {busy ? "Saving..." : "Save reconciliation"}</PrimaryButton>
@@ -2844,7 +2975,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
   const [linkedPatient, setLinkedPatient] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ type: "revenue", category: "Consultation", amount: "", date: todayISO(), note: "" });
+  const [form, setForm] = useState({ type: "revenue", category: "Consultation", amount: "", date: todayISO(), note: "", paymentMethod: "cash" });
 
   const sorted = [...transactions].sort((a, b) => new Date(b.date) - new Date(a.date));
   const filtered = filter === "all" ? sorted : sorted.filter((t) => t.type === filter);
@@ -2854,7 +2985,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
     : [];
 
   const openAdd = (type) => {
-    setForm({ type, category: type === "revenue" ? "Consultation" : "Salaries", amount: "", date: todayISO(), note: "" });
+    setForm({ type, category: type === "revenue" ? "Consultation" : "Salaries", amount: "", date: todayISO(), note: "", paymentMethod: "cash" });
     setLinkedPatient(null); setPatientQuery(""); setError("");
     setSheet(true);
   };
@@ -2862,7 +2993,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
   const matchingServices = servicesCol.data.filter((s) => s.category === form.category && s.active);
 
   const save = async () => {
-    if (!form.amount) return;
+    if (!(Number(form.amount) > 0)) { setError("Enter an amount more than zero."); return; }
     setBusy(true);
     try {
       await create({ ...form, linkedPatientName: linkedPatient ? linkedPatient.name : "", linkedHospitalNumber: linkedPatient ? linkedPatient.hospital_number : "" });
@@ -2871,7 +3002,12 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
     finally { setBusy(false); }
   };
 
-  const removeTx = async (id) => { try { await remove(id); } catch (e) { /* ignore */ } };
+  const canLog = can(currentUser, "money.log");
+  const [shown, moreButton] = useMore(filtered, filter);
+  const removeTx = async (t) => {
+    if (!window.confirm(`Delete this ${t.type}: ${t.category}, ${fmtNaira(t.amount)}? This can't be undone.`)) return;
+    try { await remove(t.id); } catch (e) { window.alert(e.message); }
+  };
 
   const catIcon = (cat) => {
     const map = { Consultation: Stethoscope, "Folder Opening": FileText, Procedure: Activity, Investigation: FlaskConical, Admission: BedDouble, "Pharmacy Sale": Pill };
@@ -2905,11 +3041,11 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
           : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />}
       </div>
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-        <button onClick={() => openAdd("revenue")} style={{ flex: 1, background: "#EAF8F8", color: TEAL, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
-        <button onClick={() => openAdd("expense")} style={{ flex: 1, background: "#FDEAEA", color: RED, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
-      </div>
-      <button onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 12, background: "#F2F3F4", color: INK, border: "none", borderRadius: 12, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>
+      {canLog && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <button onClick={() => openAdd("revenue")} style={{ flex: 1, background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
+        <button onClick={() => openAdd("expense")} style={{ flex: 1, background: "#FDEAEA", color: RED_TEXT, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
+      </div>}
+      {canLog && <button onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 12, background: "#F2F3F4", color: INK, border: "none", borderRadius: 12, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>}
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         {["all", "revenue", "expense"].map((f) => (
@@ -2920,22 +3056,23 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
       {filtered.length === 0 ? (
         <EmptyState col={transactionsCol} icon={<Wallet size={40} />} text="No transactions yet" sub="Log your first revenue or expense" />
       ) : (
-        filtered.map((t) => (
-          <Card key={t.id} style={{ marginBottom: 9, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-              <div style={{ width: 32, height: 32, borderRadius: 9, background: t.type === "revenue" ? "#EAF8F8" : "#FDEAEA", color: t.type === "revenue" ? TEAL : RED, display: "flex", alignItems: "center", justifyContent: "center" }}>{catIcon(t.category)}</div>
-              <div>
+        shown.map((t) => (
+          <Card key={t.id} style={{ marginBottom: 9, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flex: 1, minWidth: 0 }}>
+              <div style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 9, background: t.type === "revenue" ? "#EAF8F8" : "#FDEAEA", color: t.type === "revenue" ? TEAL_TEXT : RED_TEXT, display: "flex", alignItems: "center", justifyContent: "center" }}>{catIcon(t.category)}</div>
+              <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                 <div style={{ fontWeight: 700, fontSize: 13.5 }}>{t.category}</div>
                 <div style={{ fontSize: 11.5, color: FAINT }}>{fmtDate(t.date)}{t.linked_patient_name ? ` \u00b7 ${t.linked_patient_name}` : ""}{t.note ? ` \u00b7 ${t.note}` : ""}{t.created_by_name ? ` \u00b7 ${t.created_by_name}` : ""}</div>
               </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <div style={{ fontWeight: 700, fontSize: 14, color: t.type === "revenue" ? TEAL : RED }}>{t.type === "revenue" ? "+" : "\u2212"}{fmtNaira(t.amount)}</div>
-              {isAdmin && <TapButton onClick={() => removeTx(t.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2 }}><Trash2 size={14} color="#D9DEE1" /></TapButton>}
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, whiteSpace: "nowrap" }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: t.type === "revenue" && Number(t.amount) >= 0 ? TEAL_TEXT : RED_TEXT }}>{(t.type === "revenue") === (Number(t.amount) >= 0) ? "+" : "\u2212"}{fmtNaira(Math.abs(Number(t.amount)))}</div>
+              {isAdmin && t.category !== "Visit Payment" && <TapButton onClick={() => removeTx(t)} aria-label={`Delete ${t.category} ${fmtNaira(t.amount)}`} style={{ background: "none", border: "none", cursor: "pointer", padding: 8 }}><Trash2 size={15} color={MUTE} /></TapButton>}
             </div>
           </Card>
         ))
       )}
+      {moreButton}
 
       {sheet && (
         <Sheet title={form.type === "revenue" ? "Log revenue" : "Log expense"} onClose={() => setSheet(false)}>
@@ -2950,6 +3087,11 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
             </Field>
           )}
           <Field label="Amount (₦)"><Input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0" /></Field>
+          <Field label={form.type === "revenue" ? "Paid by" : "Paid with"}>
+            <select value={form.paymentMethod} onChange={(e) => setForm({ ...form, paymentMethod: e.target.value })} style={inputStyle}>
+              <option value="cash">Cash</option><option value="transfer">Bank transfer</option><option value="card">Card</option>
+            </select>
+          </Field>
           <Field label="Date"><Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
           {form.type === "revenue" && (
             <Field label="Link to patient folder (optional)">
@@ -2957,7 +3099,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
                 <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#FDEAEA", borderRadius: 10, padding: "9px 12px" }}>
                   <Link2 size={14} color={RED} />
                   <div style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{linkedPatient.name} <span style={{ color: FAINT, fontWeight: 500 }}>· HN {linkedPatient.hospital_number}</span></div>
-                  <button onClick={() => setLinkedPatient(null)} style={{ background: "none", border: "none", cursor: "pointer" }}><X size={14} color={MUTE} /></button>
+                  <button onClick={() => setLinkedPatient(null)} aria-label="Unlink patient" style={{ background: "none", border: "none", cursor: "pointer" }}><X size={14} color={MUTE} /></button>
                 </div>
               ) : (
                 <>
@@ -2990,7 +3132,7 @@ const cleanPhone = (v) => String(v || "").replace(/[ \t\-()]/g, "");
 const phoneProblem = (v) => (/^\+?[0-9]{10,15}$/.test(cleanPhone(v)) ? "" : "Enter a valid phone number (e.g. 08012345678)");
 
 const RELATIONSHIPS = ["Head of family", "Father", "Mother", "Spouse", "Son", "Daughter", "Sibling", "Grandparent", "Other"];
-const BLANK_PATIENT = { name: "", hospitalNumber: "", phone: "", note: "", gender: "", age: "", relationship: "" };
+const BLANK_PATIENT = { allergies: "", name: "", hospitalNumber: "", phone: "", note: "", gender: "", age: "", relationship: "" };
 const BLANK_FAMILY = { name: "", familyNumber: "", phone: "", note: "" };
 
 // The family's number plus the next unused -01, -02...
@@ -3040,7 +3182,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
 
   const openAdd = () => { setForm(BLANK_PATIENT); setError(""); setSheet("add"); };
   const openAddMember = () => { setForm({ ...BLANK_PATIENT, hospitalNumber: nextMemberNumber(family, patients), phone: family.phone || "" }); setError(""); setSheet("add"); };
-  const openEdit = (p) => { setForm({ name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setError(""); setSheet(p.id); };
+  const openEdit = (p) => { setForm({ allergies: p.allergies || "", name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setError(""); setSheet(p.id); };
   const openFamily = (id) => { setFamSheet(id); setEditingFamily(false); setPicking(false); setConfirmDelete(false); setError(""); };
   const openNewFamily = () => { setFamForm(BLANK_FAMILY); setConvertFrom(null); openFamily("add"); };
   const startEditFamily = () => { setFamForm({ name: family.name, familyNumber: family.family_number, phone: family.phone || "", note: family.note || "" }); setError(""); setEditingFamily(true); };
@@ -3059,7 +3201,9 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     const pErr = sheet === "add" || form.phone ? phoneProblem(form.phone) : "";
     if (pErr) { setError(pErr); return; }
     await attempt(async () => {
-      const { relationship, ...details } = form;
+      const { relationship, allergies, ...details } = form;
+      // Sent only when it was actually changed, so roles that can't see it never blank it.
+      if (allergies !== (member?.allergies || "")) details.allergies = allergies;
       if (sheet === "add") {
         const r = await create(sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
         if (r.hospitalNumber) showSaved(`Saved. Folder number: ${r.hospitalNumber}`);
@@ -3075,7 +3219,22 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       setSheet(null);
     });
   };
-  const removeIt = async (id) => { try { await remove(id); setSheet(null); } catch (e) { setError(e.message); } };
+  const removeIt = async (id) => {
+    if (!window.confirm(`Remove ${member?.name || "this patient"}'s folder? This can't be undone.`)) return;
+    try { await remove(id); setSheet(null); } catch (e) { setError(e.message); }
+  };
+  const canWrite = can(currentUser, "patients.write");
+  const canAllergies = can(currentUser, "allergies.edit");
+  const canDelete = can(currentUser, "patients.delete");
+  // Numbers that two unrelated folders share, so someone can sort them out.
+  const numberOwners = new Map();
+  for (const p of patients) {
+    const n = String(p.hospital_number || "").trim().toLowerCase();
+    if (!numberOwners.has(n)) numberOwners.set(n, new Set());
+    numberOwners.get(n).add(p.family_id || p.id);
+  }
+  const sharesNumber = (p) => (numberOwners.get(String(p.hospital_number || "").trim().toLowerCase())?.size || 0) > 1;
+  const [shownFolders, moreFolders] = useMore(allFolders, `${view}|${q}`);
 
   const saveFamilyDetails = async () => {
     if (!famForm.name.trim() || (famSheet !== "add" && !famForm.familyNumber.trim())) { setError(famSheet === "add" ? "Enter the family name." : "Family name and folder number are required."); return; }
@@ -3121,7 +3280,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     ? patients.filter((p) => !p.family_id && (p.name.toLowerCase().includes(pickQuery.trim().toLowerCase()) || String(p.hospital_number).toLowerCase().includes(pickQuery.trim().toLowerCase()))).slice(0, 8)
     : [];
   const initial = (name) => (
-    <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{name.trim().charAt(0).toUpperCase()}</div>
+    <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED_TEXT, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{name.trim().charAt(0).toUpperCase()}</div>
   );
   const row = (key, onClick, icon, title, sub, style) => (
     <Card key={key} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, ...style }} onClickCapture={onClick}>
@@ -3137,12 +3296,12 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     // While searching, name the members who matched so it's clear why this folder came up.
     const matched = q ? membersOf(f.id).filter((p) => has(p.name) || has(p.hospital_number)).map((p) => p.name) : [];
     return row(f.id, () => openFamily(f.id),
-      <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
+      <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL_TEXT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
       familyTitle(f.name), `No: ${f.family_number} · ${count(membersOf(f.id).length)}${matched.length ? ` · ${matched.join(", ")}` : ""}`);
   };
 
   return (
-    <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+    <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Patient Folders" subtitle={patientsCol.loaded ? `${patients.length} patients · ${families.length} family folder${families.length === 1 ? "" : "s"}` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
       </TopBar>
@@ -3152,7 +3311,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
         {[["patients", "All folders"], ["families", "Family folders"]].map(([id, label]) => (
-          <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
+          <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
         ))}
       </div>
       <div style={{ marginTop: 12 }}>
@@ -3160,15 +3319,17 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
           allFolders.length === 0 ? (
             <EmptyState col={patientsCol} icon={<Users size={40} />} text={q ? "No matching patient" : "No patient folders yet"} sub={q ? "Check the spelling or try the hospital number" : "Tap + Add folder to register a patient"} />
           ) : (
-            allFolders.map(({ patient: p, family: f }) => f ? familyRow(f) : row(p.id, () => openEdit(p), initial(p.name), p.name, `HN: ${p.hospital_number}`))
+            shownFolders.map(({ patient: p, family: f }) => f ? familyRow(f) : row(p.id, () => openEdit(p), initial(p.name), p.name,
+              <>HN: {p.hospital_number}{sharesNumber(p) && <b style={{ color: RED_TEXT }}> · number shared with another folder</b>}{p.allergies && <b style={{ color: RED_TEXT }}> · Allergies</b>}</>))
           )
         ) : filteredFamilies.length === 0 ? (
           <EmptyState col={familiesCol} icon={<Users size={40} />} text={q ? "No matching family" : "No family folders yet"} sub={q ? "Check the spelling or try the folder number" : "Tap + Add family to create one"} />
         ) : (
           filteredFamilies.map(familyRow)
         )}
+        {view === "patients" && moreFolders}
       </div>
-      {view === "patients" ? <FAB onClick={openAdd} label="Add folder" /> : <FAB onClick={openNewFamily} label="Add family" />}
+      {canWrite && (view === "patients" ? <FAB onClick={openAdd} label="Add folder" /> : <FAB onClick={openNewFamily} label="Add family" />)}
 
       {famSheet && !sheet && (
         <Sheet title={famSheet === "add" ? "New family folder" : editingFamily ? "Edit family details" : family ? familyTitle(family.name) : "Family folder"} onClose={() => setFamSheet(null)}>
@@ -3202,9 +3363,9 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
                 <GhostButton onClick={() => { setPicking(true); setPickQuery(""); }} color={TEAL}><Users size={14} /> Add existing patient</GhostButton>
               )}
               <GhostButton onClick={startEditFamily} color={MUTE}>Edit family details</GhostButton>
-              {confirmDelete
+              {canDelete && (confirmDelete
                 ? <GhostButton onClick={deleteFamily} color={RED}><Trash2 size={14} /> Tap again to delete. Members keep their own folders.</GhostButton>
-                : <GhostButton onClick={() => setConfirmDelete(true)} color={RED}><Trash2 size={14} /> Delete family folder</GhostButton>}
+                : <GhostButton onClick={() => setConfirmDelete(true)} color={RED}><Trash2 size={14} /> Delete family folder</GhostButton>)}
             </>
           ) : (
             <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
@@ -3220,6 +3381,8 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
               <PrimaryButton onClick={startConvert} disabled={busy} color={TEAL}><Folder size={16} /> Convert to family folder</PrimaryButton>
             </div>
           )}
+          {!canAllergies && member?.allergies && <div style={{ color: RED_TEXT, fontWeight: 700, fontSize: 13, marginBottom: 10 }}>Allergies: {member.allergies}</div>}
+          {canAllergies && <Field label="Allergies"><Input value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} placeholder="Drug or food allergies, or None known" /></Field>}
           <Field label="Patient name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Full name" /></Field>
           <Field label="Hospital number"><Input value={form.hospitalNumber} onChange={(e) => setForm({ ...form, hospitalNumber: e.target.value })} placeholder={sheet === "add" ? "Leave blank to number automatically" : "e.g. CG-2026-0142"} /></Field>
           {sheetFamily && (
@@ -3241,10 +3404,10 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
           <Field label="Phone"><Input value={form.phone || ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="08012345678" /></Field>
           <Field label="Note (optional)"><TextArea value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Any reference note" /></Field>
           <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 10, lineHeight: 1.5 }}>Recorded under Clinigram's lawful basis for healthcare service delivery, per NDPA 2023.</div>
-          <PrimaryButton onClick={save} disabled={busy} color={RED}><Save size={16} /> {busy ? "Saving..." : "Save folder"}</PrimaryButton>
+          {(canWrite || canAllergies) && <PrimaryButton onClick={save} disabled={busy} color={RED}><Save size={16} /> {busy ? "Saving..." : "Save folder"}</PrimaryButton>}
           {sheet !== "add" && <PatientClinicalHistory patientId={sheet} user={currentUser} />}
           {member && sheetFamily && <GhostButton onClick={() => setMembership(member.id, null)} color={MUTE}>Remove from {familyTitle(sheetFamily.name)}</GhostButton>}
-          {sheet !== "add" && <GhostButton onClick={() => removeIt(sheet)} color={RED}><Trash2 size={14} /> Remove folder</GhostButton>}
+          {sheet !== "add" && canDelete && <GhostButton onClick={() => removeIt(sheet)} color={RED}><Trash2 size={14} /> Remove folder</GhostButton>}
         </Sheet>
       )}
     </div>
@@ -3302,7 +3465,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
     <Sheet title="Open a visit" onClose={onClose}>
       <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
         {MODES.map((m) => (
-          <button key={m.id} onClick={() => { setMode(m.id); setError(""); }} style={{ flex: 1, padding: "8px 0", borderRadius: 10, border: `1.5px solid ${mode === m.id ? RED : LINE}`, background: mode === m.id ? "#FDEAEA" : WHITE, color: mode === m.id ? RED : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer" }}>{m.label}</button>
+          <button key={m.id} onClick={() => { setMode(m.id); setError(""); }} style={{ flex: 1, padding: "8px 0", borderRadius: 10, border: `1.5px solid ${mode === m.id ? RED : LINE}`, background: mode === m.id ? "#FDEAEA" : WHITE, color: mode === m.id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer" }}>{m.label}</button>
         ))}
       </div>
 
@@ -3355,7 +3518,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
         </>
       )}
 
-      {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
+      {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
       <PrimaryButton onClick={submit} color={RED} disabled={busy}><Stethoscope size={16} /> {busy ? "Opening..." : mode === "register" ? "Register & open visit" : "Open visit"}</PrimaryButton>
     </Sheet>
   );
@@ -3396,7 +3559,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
   useEffect(() => { refresh(); }, [refresh]);
 
   const isWalkin = visit && (!visit.hospital_number || visit.hospital_number === "null");
-  const referenceOptions = itemType === "medication" ? inventory.filter((i) => Number(i.quantity) > 0)
+  const referenceOptions = itemType === "medication" ? inventory.filter((i) => Number(i.quantity) > 0 && !(daysUntil(i.expiry_date) < 0))
     : itemType === "investigation" ? services.filter((s) => s.active && s.category === "Investigation")
     : services.filter((s) => s.active && s.category !== "Investigation" && (!isWalkin || s.category !== "Consultation"));
 
@@ -3414,6 +3577,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
   const addPayment = async () => {
     const amt = Number(payAmount);
     if (!amt || amt <= 0) { setError("Enter a valid payment amount"); return; }
+    if (amt > Number(visit.outstanding_balance) + 0.005) { setError(`Only ${fmtNaira(visit.outstanding_balance)} is still owed. Add the charges first, or enter a smaller amount.`); return; }
     setBusy(true); setError("");
     try {
       await api.post(`/api/visits/${visitId}/payments`, { amount: amt, paymentMethod: payMethod });
@@ -3421,6 +3585,17 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
       await refresh(); onMutate();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
+  };
+
+  const voidPayment = async (p) => {
+    const reason = window.prompt(`Void the ${fmtNaira(p.amount)} ${p.payment_method} payment? It stays on record with an opposite entry.\n\nReason:`);
+    if (reason === null) return;
+    if (!reason.trim()) { setError("A reason is needed to void a payment."); return; }
+    setError("");
+    try {
+      await api.post(`/api/visits/${visitId}/payments/${p.id}/void`, { reason });
+      await refresh(); onMutate();
+    } catch (e) { setError(e.message); }
   };
 
   const closeVisit = async () => {
@@ -3498,10 +3673,15 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
   if (!visit) return <Sheet title="Visit" onClose={onClose}><div role="status" aria-label="Loading"><SkeletonList /></div></Sheet>;
 
   const isOpen = visit.status === "open";
+  const canVisit = can(currentUser, "visits.write");
+  const canPay = can(currentUser, "payments.take");
+  const voided = new Set(visit.payments.map((p) => p.reverses_id).filter(Boolean));
 
   return (
     <Sheet title={`Visit · ${visit.patient_name}`} onClose={onClose}>
       <div style={{ fontSize: 12, color: FAINT, marginBottom: 10 }}>HN {visit.hospital_number} · Opened {fmtDateTime(visit.opened_at)} by {visit.opened_by_name}</div>
+
+      {!canViewClinical(currentUser.role) && <AllergyNotice visitId={visitId} />}
 
       <ClinicalSection visitId={visitId} visitOpen={visit.status === "open"} user={currentUser} patientId={visit.patient_id} inventory={inventory} visitMeds={(visit.items || []).filter((it) => it.item_type === "medication")} onDispensed={() => { refresh(); onMutate(); }} />
 
@@ -3514,21 +3694,21 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
                 <div style={{ fontSize: 13 }}>{fmtNaira(it.total_price)}</div>
               </div>
               {it.recorded_by_name && <div style={{ fontSize: 11, color: FAINT, marginTop: 1 }}>{it.recorded_by_name} ({it.recorded_by_role})</div>}
-              {isOpen && <VisitItemActions visitId={visitId} item={it} onChanged={async () => { await refresh(); onMutate(); }} />}
+              {isOpen && canVisit && <VisitItemActions visitId={visitId} item={it} onChanged={async () => { await refresh(); onMutate(); }} />}
             </div>
           ))}
         </div>
       )}
 
-      {isOpen && (
+      {isOpen && canVisit && (
         <Field label="Add to visit">
           <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
             {VISIT_ITEM_TYPES.map((t) => (
-              <button key={t.id} onClick={() => { setItemType(t.id); setRefId(""); }} style={{ flex: 1, border: "none", borderRadius: 8, padding: "7px 0", fontSize: 11.5, fontWeight: 700, cursor: "pointer", background: itemType === t.id ? TEAL : "#F2F3F4", color: itemType === t.id ? WHITE : MUTE }}>{t.label}</button>
+              <button key={t.id} onClick={() => { setItemType(t.id); setRefId(""); }} style={{ flex: 1, border: "none", borderRadius: 8, padding: "7px 0", fontSize: 11.5, fontWeight: 700, cursor: "pointer", background: itemType === t.id ? TEAL_TEXT : "#F2F3F4", color: itemType === t.id ? WHITE : MUTE }}>{t.label}</button>
             ))}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <select value={refId} onChange={(e) => setRefId(e.target.value)} style={{ ...inputStyle, flex: 2 }}>
+            <select aria-label="Item to add" value={refId} onChange={(e) => setRefId(e.target.value)} style={{ ...inputStyle, flex: 2, minWidth: 0 }}>
               <option value="">Select...</option>
               {referenceOptions.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -3536,9 +3716,9 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
                 </option>
               ))}
             </select>
-            <Input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} style={{ flex: 1 }} />
+            <Input aria-label="Quantity" type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} style={{ flex: 1 }} />
           </div>
-          <TapButton onClick={addItem} disabled={busy} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Plus size={14} /> Add</TapButton>
+          <TapButton onClick={addItem} disabled={busy} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Plus size={14} /> Add</TapButton>
         </Field>
       )}
 
@@ -3549,17 +3729,17 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
         <Row label="Outstanding balance" value={fmtNaira(visit.outstanding_balance)} color={Number(visit.outstanding_balance) > 0 ? RED : TEAL} bold />
       </Card>
 
-      {isOpen && (
+      {isOpen && canPay && (
         <Field label="Record payment">
           <div style={{ display: "flex", gap: 8 }}>
-            <Input type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="Amount" style={{ flex: 2 }} />
-            <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
+            <Input aria-label="Payment amount" type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="Amount" style={{ flex: 2 }} />
+            <select aria-label="Payment method" value={payMethod} onChange={(e) => setPayMethod(e.target.value)} style={{ ...inputStyle, flex: 1 }}>
               <option value="cash">Cash</option>
               <option value="transfer">Transfer</option>
               <option value="card">Card</option>
             </select>
           </div>
-          <TapButton onClick={addPayment} disabled={busy} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Banknote size={14} /> Record payment</TapButton>
+          <TapButton onClick={addPayment} disabled={busy} style={{ marginTop: 8, width: "100%", background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 10, padding: "9px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 5 }}><Banknote size={14} /> Record payment</TapButton>
         </Field>
       )}
 
@@ -3570,22 +3750,25 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: MUTE }}>
                 <span>{fmtDate(p.date)} · {p.payment_method}</span><span style={{ fontWeight: 700, color: INK }}>{fmtNaira(p.amount)}</span>
               </div>
-              <div style={{ fontSize: 11, color: FAINT, marginTop: 1 }}>Recorded by {p.recorded_by_name} ({p.recorded_by_role})</div>
+              <div style={{ fontSize: 11, color: FAINT, marginTop: 1 }}>{Number(p.amount) < 0 ? "Voided" : "Recorded"} by {p.recorded_by_name} ({p.recorded_by_role}){voided.has(p.id) ? " · this payment was voided" : ""}</div>
+              {Number(p.amount) > 0 && !voided.has(p.id) && can(currentUser, "payments.void") && (
+                <button onClick={() => voidPayment(p)} style={{ background: "none", border: "none", padding: "4px 0", color: RED_TEXT, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Void payment</button>
+              )}
             </div>
           ))}
         </Field>
       )}
 
-      {error && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
+      {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
 
-      {isOpen && !showCloseConfirm && (
+      {isOpen && canVisit && !showCloseConfirm && (
         <PrimaryButton onClick={tryClose} color={RED} disabled={busy}><Lock size={16} /> Close visit</PrimaryButton>
       )}
       {isOpen && showCloseConfirm && (
         <div style={{ background: "#FFF8E7", border: `1px solid #F5C842`, borderRadius: 12, padding: "14px 14px 10px" }}>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Close this visit?</div>
           {Number(visit.outstanding_balance) > 0 ? (
-            <div style={{ fontSize: 12.5, color: RED, marginBottom: 10 }}>
+            <div style={{ fontSize: 12.5, color: RED_TEXT, marginBottom: 10 }}>
               There is an outstanding balance of <strong>{fmtNaira(visit.outstanding_balance)}</strong>. If the patient hasn't paid in full, consider leaving the visit open and closing it when payment is complete.
             </div>
           ) : (
@@ -3609,7 +3792,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
       {!isOpen && (
         <div style={{ fontSize: 12, color: FAINT, textAlign: "center" }}>Closed {fmtDateTime(visit.closed_at)} by {visit.closed_by_name}{visit.outstanding_reason ? ` — ${visit.outstanding_reason}` : ""}</div>
       )}
-      {!isOpen && Number(visit.outstanding_balance) > 0 && !showWriteOff && (
+      {!isOpen && Number(visit.outstanding_balance) > 0 && !showWriteOff && can(currentUser, "balance.writeoff") && (
         <GhostButton color={MUTE} onClick={() => setShowWriteOff(true)}><Eraser size={14} /> Write off ₦{Number(visit.outstanding_balance).toLocaleString()} balance</GhostButton>
       )}
       {!isOpen && showWriteOff && (
@@ -3625,9 +3808,9 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
           </div>
         </div>
       )}
-      {invoiceError && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginTop: 8 }}>{invoiceError}</div>}
+      {invoiceError && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginTop: 8 }}>{invoiceError}</div>}
       <PrimaryButton onClick={generateInvoice} color={TEAL} disabled={invoiceBusy}><FileText size={16} /> {invoiceBusy ? "Generating..." : "Generate Invoice"}</PrimaryButton>
-      {!showLetterForm && (
+      {!showLetterForm && canWriteMedicalDocs(currentUser) && (
         <GhostButton color={TEAL} onClick={() => { setLetterForm({ date: new Date().toLocaleDateString("en-GB"), body: "", doctorName: "", doctorTitles: "" }); setLetterError(""); setShowLetterForm(true); }}>
           <ScrollText size={15} /> Generate Letter
         </GhostButton>
@@ -3639,7 +3822,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
           <Field label="Body (one paragraph per line)"><TextArea value={letterForm.body} onChange={(e) => setLetterForm({ ...letterForm, body: e.target.value })} placeholder={"This is to certify that...\nThe above-named patient..."} style={{ minHeight: 100 }} /></Field>
           <Field label="Doctor name"><Input value={letterForm.doctorName} onChange={(e) => setLetterForm({ ...letterForm, doctorName: e.target.value })} placeholder="e.g. Dr Idowu O.T" /></Field>
           <Field label="Doctor title(s) (one per line)"><TextArea value={letterForm.doctorTitles} onChange={(e) => setLetterForm({ ...letterForm, doctorTitles: e.target.value })} placeholder={"Resident Family Physician\n& Medical Director"} /></Field>
-          {letterError && <div style={{ color: RED, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{letterError}</div>}
+          {letterError && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{letterError}</div>}
           <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
             <div style={{ flex: 1 }}><GhostButton onClick={() => setShowLetterForm(false)}>Cancel</GhostButton></div>
             <div style={{ flex: 1 }}><PrimaryButton onClick={generateLetter} color={TEAL} disabled={letterBusy || !letterForm.body.trim() || !letterForm.doctorName.trim()}><ScrollText size={14} /> {letterBusy ? "Generating..." : "Generate"}</PrimaryButton></div>
@@ -3655,33 +3838,57 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
   const [query, setQuery] = useState("");
   const [showOpen, setShowOpen] = useState(false);
   const [activeVisitId, setActiveVisitId] = useState(null);
+  const [view, setView] = useState("open");
 
-  const filtered = visits.filter((v) => v.patient_name.toLowerCase().includes(query.toLowerCase()) || (v.hospital_number || "").toLowerCase().includes(query.toLowerCase()));
+  const dayOf = (d) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
+  const today = dayOf(Date.now());
+  const VIEWS = [
+    ["open", "Open", (v) => v.status === "open"],
+    ["today", "Today", (v) => dayOf(v.opened_at) === today],
+    ["owing", "Owing", (v) => Number(v.outstanding_balance) > 0],
+    ["all", "All", () => true],
+  ];
+  const q = query.trim().toLowerCase();
+  // A search looks through every visit, whichever list is showing.
+  const filtered = q
+    ? visits.filter((v) => v.patient_name.toLowerCase().includes(q) || (v.hospital_number || "").toLowerCase().includes(q))
+    : visits.filter(VIEWS.find(([id]) => id === view)[2]);
+  const [shown, moreButton] = useMore(filtered, `${view}|${q}`);
+  const canVisit = can(currentUser, "visits.write");
 
   return (
-    <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
+    <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Visits" subtitle={visitsCol.loaded ? `${visits.filter((v) => v.status === "open").length} open visit(s)` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search patient or hospital number..." />
       </TopBar>
       <div className="fm-desktop-only" style={{ paddingTop: 16 }}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search patient or hospital number..." />
       </div>
+      {!q && (
+        <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
+          {VIEWS.map(([id, label, match]) => (
+            <button key={id} aria-pressed={view === id} onClick={() => setView(id)} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}{id === "open" || id === "owing" ? ` (${visits.filter(match).length})` : ""}</button>
+          ))}
+        </div>
+      )}
       <div style={{ marginTop: 12 }}>
         {filtered.length === 0 ? (
-          <EmptyState col={visitsCol} icon={<Stethoscope size={40} />} text={query.trim() ? "No matching visit" : "No visits yet"} sub={query.trim() ? "Check the spelling or try the hospital number" : "Tap + Open visit to start one"} />
+          <EmptyState col={visitsCol} icon={<Stethoscope size={40} />} text={q ? "No matching visit" : view === "all" ? "No visits yet" : "Nothing here"} sub={q ? "Check the spelling or try the hospital number" : view === "all" ? "Tap + Open visit to start one" : "Choose All to see every visit"} />
         ) : (
-          filtered.map((v) => (
+          shown.map((v) => (
             <Card key={v.id} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => setActiveVisitId(v.id)}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 14 }}>{v.patient_name} <span style={{ fontSize: 11, fontWeight: 700, color: v.status === "open" ? TEAL : FAINT, marginLeft: 4 }}>{v.status === "open" ? "OPEN" : "CLOSED"}</span></div>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{v.patient_name} <span style={{ fontSize: 11, fontWeight: 700, color: v.status === "open" ? TEAL_TEXT : FAINT, marginLeft: 4 }}>{v.status === "open" ? "OPEN" : "CLOSED"}</span></div>
                 <div style={{ fontSize: 12, color: FAINT }}>{v.hospital_number ? `HN ${v.hospital_number} · ` : "Walk-in · "}{fmtNaira(v.total_amount)}{Number(v.outstanding_balance) > 0 ? ` · ${fmtNaira(v.outstanding_balance)} owed` : ""}</div>
+                <div style={{ fontSize: 11.5, color: v.status === "open" && dayOf(v.opened_at) !== today ? RED_TEXT : FAINT }}>Opened {dayOf(v.opened_at) === today ? "today" : fmtDate(v.opened_at)}</div>
               </div>
               <ChevronRight size={17} color="#D9DEE1" />
             </Card>
           ))
         )}
+        {moreButton}
       </div>
-      <FAB onClick={() => setShowOpen(true)} label="Open visit" />
+      {canVisit && <FAB onClick={() => setShowOpen(true)} label="Open visit" />}
 
       {showOpen && (
         <OpenVisitSheet
@@ -3752,19 +3959,19 @@ function LabReportSheet({ onClose }) {
   const [customInvestigation, setCustomInvestigation] = useState("");
   const [sample, setSample] = useState("BLOOD");
   const [finding, setFinding] = useState("");
-  const [patient, setPatient] = useState({ name: "", gender: "Female", age: "", mrn: "", regNo: "", diagnosis: "" });
-  const [meta, setMeta] = useState({ regDate: todayISO(), reportDate: todayISO(), referredBy: "2020CH" });
+  const [patient, setPatient] = useState({ name: "", gender: "", age: "", mrn: "", regNo: "", diagnosis: "" });
+  const [meta, setMeta] = useState({ regDate: todayISO(), reportDate: todayISO(), referredBy: "" });
   const [rows, setRows] = useState(FBC_PARAMS.map((p) => ({ ...p, result: "" })));
   const [urineMicro, setUrineMicro] = useState([
-    { description: "Epithelial cells", result: "0-1" },
-    { description: "Pus cells", result: "0-1" },
-    { description: "RBC", result: "Nil" },
-    { description: "Others", result: "Nil" },
+    { description: "Epithelial cells", result: "" },
+    { description: "Pus cells", result: "" },
+    { description: "RBC", result: "" },
+    { description: "Others", result: "" },
   ]);
   const [mcsSample, setMcsSample] = useState("URINE");
-  const [urineColor, setUrineColor] = useState("Amber");
-  const [urineAppearance, setUrineAppearance] = useState("Clear");
-  const [urineCulture, setUrineCulture] = useState("Culture yielded no bacteria growth after incubation at 37°C for 24hrs.");
+  const [urineColor, setUrineColor] = useState("");
+  const [urineAppearance, setUrineAppearance] = useState("");
+  const [urineCulture, setUrineCulture] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -3799,9 +4006,13 @@ function LabReportSheet({ onClose }) {
   const generate = async () => {
     if (!patient.name.trim()) { setError("Patient name is required"); return; }
     if (!resolvedInvestigation.trim()) { setError("Investigation name is required"); return; }
+    if (!patient.gender) { setError("Choose the patient's gender"); return; }
+    if (reportType === "M/C/S" && !urineCulture.trim()) { setError("Enter the culture result"); return; }
     if (reportType === "Finding" && !finding.trim()) { setError("Finding / result is required"); return; }
     if (reportType === "Table" && rows.every((r) => !r.result.trim())) { setError("Enter at least one result"); return; }
     setError(""); setBusy(true);
+    // Opened on the tap itself, or phones block it as a pop-up once the report has been built.
+    const tab = window.open("", "_blank");
     try {
       let body;
       const fmtDate = (d) => {
@@ -3819,10 +4030,10 @@ function LabReportSheet({ onClose }) {
           investigation: `${mcsSample} M/C/S`,
           sample: mcsSample,
           finding: [
-            `Colour: ${urineColor} · Appearance: ${urineAppearance}`,
-            ...urineMicro.map((r) => `${r.description}: ${r.result}`),
+            [urineColor.trim() && `Colour: ${urineColor}`, urineAppearance.trim() && `Appearance: ${urineAppearance}`].filter(Boolean).join(" · "),
+            ...urineMicro.filter((r) => r.result.trim()).map((r) => `${r.description}: ${r.result}`),
             urineCulture,
-          ].join("\n"),
+          ].filter(Boolean).join("\n"),
           patient: patientPayload,
           meta: metaPayload,
         };
@@ -3839,11 +4050,14 @@ function LabReportSheet({ onClose }) {
 
       const blob = await postForBlob("/api/documents/lab-report", body);
       const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
       haptic("medium");
+      // If the browser still blocked the tab, keep the form so nothing has to be typed again.
+      if (!tab) { setError("The browser blocked the report. Allow pop-ups for this app, then tap Generate again."); return; }
+      tab.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       onClose();
     } catch (e) {
+      tab?.close();
       setError(e.message || "Failed to generate report");
     } finally {
       setBusy(false);
@@ -3890,6 +4104,7 @@ function LabReportSheet({ onClose }) {
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <Field label="Gender">
             <select value={patient.gender} onChange={(e) => setPatient((p) => ({ ...p, gender: e.target.value }))} style={inputStyle}>
+              <option value="">Select…</option>
               {["Female", "Male"].map((g) => <option key={g}>{g}</option>)}
             </select>
           </Field>
@@ -3907,7 +4122,7 @@ function LabReportSheet({ onClose }) {
         <Field label="Reg Date"><Input type="date" value={meta.regDate} onChange={(e) => setMeta((m) => ({ ...m, regDate: e.target.value }))} /></Field>
         <Field label="Report Date"><Input type="date" value={meta.reportDate} onChange={(e) => setMeta((m) => ({ ...m, reportDate: e.target.value }))} /></Field>
       </div>
-      <Field label="Referred By"><Input value={meta.referredBy} onChange={(e) => setMeta((m) => ({ ...m, referredBy: e.target.value }))} placeholder="e.g. 2020CH" /></Field>
+      <Field label="Referred By"><Input value={meta.referredBy} onChange={(e) => setMeta((m) => ({ ...m, referredBy: e.target.value }))} placeholder="e.g. 2020CH (optional)" /></Field>
 
       {/* Finding */}
       {reportType === "Finding" && (
@@ -3941,7 +4156,8 @@ function LabReportSheet({ onClose }) {
             <button onClick={() => setUrineMicro((p) => [...p, { description: "", result: "" }])} style={{ background: "none", border: `1.5px dashed ${LINE}`, borderRadius: 10, padding: "7px 14px", fontSize: 12.5, color: MUTE, cursor: "pointer", width: "100%", marginTop: 4 }}>+ Add row</button>
           </div>
           <Field label="Culture Result">
-            <TextArea value={urineCulture} onChange={(e) => setUrineCulture(e.target.value)} style={{ minHeight: 70 }} />
+            <TextArea value={urineCulture} onChange={(e) => setUrineCulture(e.target.value)} placeholder="Culture result" style={{ minHeight: 70 }} />
+            {!urineCulture && <GhostButton color={TEAL} onClick={() => setUrineCulture("Culture yielded no bacteria growth after incubation at 37°C for 24hrs.")}>Use “no growth after 24hrs”</GhostButton>}
           </Field>
         </>
       )}
@@ -3951,7 +4167,7 @@ function LabReportSheet({ onClose }) {
         <div style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
             <span style={{ fontSize: 12.5, fontWeight: 700, color: MUTE, textTransform: "uppercase" }}>Parameters</span>
-            <button onClick={addRow} style={{ background: TEAL, color: WHITE, border: "none", borderRadius: 8, padding: "5px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>+ Row</button>
+            <button onClick={addRow} style={{ background: TEAL_TEXT, color: WHITE, border: "none", borderRadius: 8, padding: "5px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>+ Row</button>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "2fr 1.2fr 1fr 1.5fr auto", gap: 4, marginBottom: 4 }}>
             {["Parameter", "Unit", "Result", "Ref Range", ""].map((h, i) => (
@@ -3964,7 +4180,7 @@ function LabReportSheet({ onClose }) {
               <Input value={r.unit} onChange={(e) => updateRow(i, "unit", e.target.value)} placeholder="Unit" />
               <Input value={r.result} onChange={(e) => updateRow(i, "result", e.target.value)} placeholder="Result" />
               <Input value={r.range} onChange={(e) => updateRow(i, "range", e.target.value)} placeholder="4 - 11" />
-              <button onClick={() => removeRow(i)} style={{ background: "none", border: "none", color: RED, cursor: "pointer", padding: 4 }}><X size={14} /></button>
+              <button onClick={() => removeRow(i)} aria-label="Remove row" style={{ background: "none", border: "none", color: RED_TEXT, cursor: "pointer", padding: 4 }}><X size={14} /></button>
             </div>
           ))}
         </div>
@@ -3982,7 +4198,7 @@ function LabReportSheet({ onClose }) {
 
 function MedicalReportSheet({ onClose }) {
   const todayStr = () => todayISO().split("-").reverse().join("/"); // DD/MM/YYYY
-  const [patient, setPatient] = useState({ name: "", gender: "Female", age: "", mrn: "", regNo: "" });
+  const [patient, setPatient] = useState({ name: "", gender: "", age: "", mrn: "", regNo: "" });
   const [dateStr, setDateStr] = useState(todayStr());
   const [doctorName, setDoctorName] = useState("");
   const [doctorTitle, setDoctorTitle] = useState("Medical Officer");
@@ -4000,15 +4216,19 @@ function MedicalReportSheet({ onClose }) {
   const generate = async () => {
     setError("");
     if (!patient.name.trim()) return setError("Patient name is required");
+    if (!patient.gender) return setError("Choose the patient's gender");
     if (!doctorName.trim()) return setError("Doctor name is required");
     if (sections.some((s) => !s.text.trim())) return setError("All sections must have content");
     setBusy(true);
+    const tab = window.open("", "_blank");
     try {
       const blob = await postForBlob("/api/documents/medical-report", { patient, dateStr, doctorName, doctorTitle, sections });
       const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
+      if (!tab) return setError("The browser blocked the report. Allow pop-ups for this app, then tap Generate again.");
+      tab.location.href = url;
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
+      tab?.close();
       setError(e.message || "Failed to generate report");
     } finally {
       setBusy(false);
@@ -4021,7 +4241,9 @@ function MedicalReportSheet({ onClose }) {
       <Field label="Full name"><Input value={patient.name} onChange={(e) => setPatient({ ...patient, name: e.target.value })} placeholder="Patient name" /></Field>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <Field label="Gender">
-          <Select options={["Female", "Male"]} value={patient.gender} onChange={(e) => setPatient({ ...patient, gender: e.target.value })} />
+          <select value={patient.gender} onChange={(e) => setPatient({ ...patient, gender: e.target.value })} style={inputStyle}>
+            <option value="">Select…</option><option>Female</option><option>Male</option>
+          </select>
         </Field>
         <Field label="Age"><Input value={patient.age} onChange={(e) => setPatient({ ...patient, age: e.target.value })} placeholder="e.g. 34 years" /></Field>
       </div>
@@ -4091,7 +4313,7 @@ function Report({ currentUser, ready }) {
       </div>
 
       <Card style={{ marginBottom: 14 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED }}>Summary</div></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT }}>Summary</div></div>
         {isAdmin ? <Row label="Total revenue" value={fmtNaira(summary.revenue)} color={TEAL} /> : <LockedRow label="Total revenue" />}
         <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} />
         {isAdmin ? <Row label="Net position" value={fmtNaira(summary.netPosition)} color={summary.netPosition >= 0 ? TEAL : RED} bold /> : <LockedRow label="Net position" />}
@@ -4104,20 +4326,20 @@ function Report({ currentUser, ready }) {
 
       {isAdmin && summary.revenueByCategory && summary.revenueByCategory.length > 0 && (
         <Card style={{ marginBottom: 14 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: TEAL, marginBottom: 8 }}>Revenue breakdown</div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: TEAL_TEXT, marginBottom: 8 }}>Revenue breakdown</div>
           {summary.revenueByCategory.map((r) => <Row key={r.cat} label={r.cat} value={fmtNaira(r.total)} />)}
         </Card>
       )}
       {!isAdmin && (
         <Card style={{ marginBottom: 14 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: TEAL, marginBottom: 8 }}>Revenue breakdown</div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: TEAL_TEXT, marginBottom: 8 }}>Revenue breakdown</div>
           <LockedRow label="Visible to Admin only" />
         </Card>
       )}
 
       {summary.expenseByCategory.length > 0 && (
         <Card style={{ marginBottom: 14 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, color: RED, marginBottom: 8 }}>Expenditure breakdown</div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT, marginBottom: 8 }}>Expenditure breakdown</div>
           {summary.expenseByCategory.map((r) => <Row key={r.cat} label={r.cat} value={fmtNaira(r.total)} />)}
         </Card>
       )}
@@ -4175,7 +4397,7 @@ function ExecutiveReports({ ready, transactions }) {
       ) : <div role="status" aria-label="Loading" style={{ marginBottom: 14 }}><SkeletonList count={1} /></div>}
 
       <Card style={{ marginBottom: 14 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED }}>Summary</div></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT }}>Summary</div></div>
         <Row label="New patient folders" value={summary.newPatients} />
         <Row label="Items needing reorder" value={summary.lowStockItems.length} color={summary.lowStockItems.length ? RED : undefined} />
         <Row label="Items expiring/expired" value={summary.expiringItems.length} color={summary.expiringItems.length ? RED : undefined} />
@@ -4301,8 +4523,8 @@ export default function App() {
   // Pull-to-refresh: fires refreshAllAfterMutation when user drags down from top
   const { pull, refreshing } = usePullToRefresh(refreshAllAfterMutation);
 
-  const wipeAll = async () => {
-    await api.post("/api/admin/wipe");
+  const wipeAll = async (pin) => {
+    await api.post("/api/admin/wipe", { pin });
     inventoryCol.refresh(); transactionsCol.refresh(); patientsCol.refresh();
     restocksCol.refresh(); reconciliationsCol.refresh();
     visitsCol.refresh(); auditCol.refresh(); refreshSummary();

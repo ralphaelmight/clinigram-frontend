@@ -11,7 +11,7 @@ import {
 const RED = "#e93223";
 const TEAL = "#0e979e";
 const INK = "#1a1a2e";
-const MUTE = "#6b7280";
+const MUTE = "#545b66";
 const SURFACE = "#f2f4f8";
 const SHADOW = "8px 8px 20px #c4ccd8, -8px -8px 20px #ffffff";
 const panel = { background: SURFACE, borderRadius: 24, padding: 18, boxShadow: SHADOW, minWidth: 0 };
