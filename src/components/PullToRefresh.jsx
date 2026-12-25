@@ -22,9 +22,9 @@ export default function PullToRefresh({ pull = 0, refreshing = false, threshold 
         transition: refreshing ? 'transform 0.2s ease' : 'none',
       }}>
         <div style={{
-          width: 36, height: 36, borderRadius: '50%',
-          background: 'rgba(242,244,248,0.96)',
-          boxShadow: '0 2px 10px -2px rgba(26,26,46,0.22)',
+          width: 40, height: 40, borderRadius: '50%',
+          background: '#e2eeee',
+          boxShadow: '5px 5px 11px #a9c2c2, -4px -4px 10px #ffffff, inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.45)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
           <div style={{

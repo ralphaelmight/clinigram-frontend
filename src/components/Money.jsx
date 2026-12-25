@@ -12,8 +12,8 @@ const RED = "#e93223";
 const TEAL = "#0e979e";
 const INK = "#1a1a2e";
 const MUTE = "#545b66";
-const SURFACE = "#f2f4f8";
-const SHADOW = "8px 8px 20px #c4ccd8, -8px -8px 20px #ffffff";
+const SURFACE = "#e2eeee";
+const SHADOW = "8px 8px 17px #a9c2c2, -8px -8px 17px #ffffff, inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.4)";
 const panel = { background: SURFACE, borderRadius: 24, padding: 18, boxShadow: SHADOW, minWidth: 0 };
 const small = { fontSize: 12, color: MUTE, fontWeight: 600 };
 const ICONS = {
@@ -126,7 +126,7 @@ export function MoneyHead({ label, revenue, expenditure, expenseByCategory }) {
         <Key color={TEAL}>In {naira(revenue)}</Key>
         <Key color={RED}>Out {naira(expenditure)}</Key>
       </div>
-      {note && <div style={{ fontSize: 13, lineHeight: 1.5, marginTop: 10, background: "#fff", borderRadius: 14, padding: "10px 12px" }}>{note}</div>}
+      {note && <div style={{ fontSize: 13, lineHeight: 1.5, marginTop: 10, background: "#edf6f6", borderRadius: 14, padding: "10px 12px" }}>{note}</div>}
     </div>
   );
 }
@@ -198,7 +198,7 @@ function Categories({ list, total, color, entries, empty }) {
     const isOpen = open === r.cat;
     const rows = isOpen ? entries(r.cat) : [];
     return (
-      <div key={r.cat} style={{ borderBottom: "1px solid #dfe3ec" }}>
+      <div key={r.cat} style={{ borderBottom: "1px solid #d3e4e4" }}>
         <button onClick={() => setOpen(isOpen ? null : r.cat)} aria-expanded={isOpen} style={{ width: "100%", background: "none", border: "none", padding: "10px 0", cursor: "pointer", fontFamily: "inherit", color: INK, textAlign: "left" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
             <Icon size={15} color={color} style={{ flexShrink: 0 }} />
@@ -207,7 +207,7 @@ function Categories({ list, total, color, entries, empty }) {
             <span style={{ ...small, minWidth: 34, textAlign: "right" }}>{Math.round((r.total / total) * 100)}%</span>
             {isOpen ? <ChevronDown size={14} color={MUTE} /> : <ChevronRight size={14} color={MUTE} />}
           </div>
-          <div style={{ height: 6, borderRadius: 4, background: "#e1e5ee", marginTop: 7 }}>
+          <div style={{ height: 6, borderRadius: 4, background: "#d3e4e4", marginTop: 7 }}>
             <div style={{ height: "100%", width: `${Math.min(100, (r.total / total) * 100)}%`, borderRadius: 4, background: color }} />
           </div>
         </button>
@@ -261,7 +261,7 @@ function Trend({ type, now, before, points, color, thisName, lastName }) {
           : `By ${points[at].label}: ${at < now.length ? naira(now[at]) : "not reached yet"}${before ? ` · ${lastName.toLowerCase()} ${naira(before[Math.min(at, before.length - 1)])}` : ""}`}
       </div>
       <svg viewBox="0 0 340 128" width="100%" onPointerMove={move} onPointerDown={move} style={{ display: "block", touchAction: "pan-y", cursor: "crosshair", maxWidth: 640, margin: "0 auto" }} role="img" aria-label={`Running total, ${thisName}${before ? ` against ${lastName}` : ""}`}>
-        <line x1="6" x2="334" y1="110" y2="110" stroke="#c9d0de" />
+        <line x1="6" x2="334" y1="110" y2="110" stroke="#a9c2c2" />
         {before && <polyline points={line(before)} fill="none" stroke="#9aa0ac" strokeWidth="2" strokeDasharray="4 4" />}
         <polyline points={line(now)} fill="none" stroke={color} strokeWidth="2.5" />
         {now.length > 0 && <circle cx={X(now.length - 1)} cy={Y(now[now.length - 1])} r="4" fill={color} />}
@@ -313,7 +313,7 @@ export function MoneyBreakdown({ summary, type = "week", offset = 0, transaction
   if (!revenue && !expenditure) {
     return <div style={{ ...panel, ...small }}>Nothing logged for this {name} yet.</div>;
   }
-  const tabStyle = (on) => ({ flex: 1, border: "none", borderRadius: 9, padding: "8px 0", fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", background: on ? "#fff" : "none", color: on ? INK : MUTE, boxShadow: on ? "0 1px 4px #0002" : "none" });
+  const tabStyle = (on) => ({ flex: 1, border: "none", borderRadius: 9, padding: "8px 0", fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit", background: on ? "#edf6f6" : "none", color: on ? INK : MUTE, boxShadow: on ? "0 1px 4px #0002" : "none" });
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))", gap: 14 }}>
@@ -322,7 +322,7 @@ export function MoneyBreakdown({ summary, type = "week", offset = 0, transaction
         <Flow revenue={revenue} expenditure={expenditure} revenueList={revenueList} expenseList={expenseList} />
       </div>
       <div style={panel}>
-        <div style={{ display: "flex", gap: 3, background: "#e6e9f0", borderRadius: 12, padding: 3 }}>
+        <div style={{ display: "flex", gap: 3, background: "#d3e4e4", borderRadius: 12, padding: 3 }}>
             <button style={tabStyle(side === "in")} aria-pressed={side === "in"} onClick={() => setSide("in")}>Money in</button>
             <button style={tabStyle(side === "expense")} aria-pressed={side === "expense"} onClick={() => setSide("expense")}>Money out</button>
         </div>

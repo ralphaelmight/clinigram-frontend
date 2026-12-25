@@ -12,7 +12,7 @@ html {
 body {
   margin: 0;
   font-family: 'Poppins', system-ui, sans-serif;
-  background: #f2f4f8;
+  background: #e2eeee;
   color: #1a1a2e;
 }
 
@@ -62,7 +62,7 @@ select {
   transition: box-shadow 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .neu-press:active {
-  box-shadow: inset 4px 4px 8px #c9d0de, inset -4px -4px 8px #ffffff !important;
+  box-shadow: inset 4px 4px 8px #a9c2c2, inset -4px -4px 8px #ffffff !important;
   transform: scale(0.97);
 }
 

@@ -19,13 +19,13 @@ const TEAL = "#5db2b6";
 const TEAL_TEXT = "#22757a";
 const WHITE = "#ffffff";
 const INK = "#1a1a2e";
-const SURFACE = "#f2f4f8";
-const SUBTLE = "#f5f7fa";
+const SURFACE = "#e2eeee";
+const SUBTLE = "#ebf4f4";
 const MUTE = "#545b66";
-const FAINT = "#667085";
+const FAINT = "#56606f";
 const GREEN = "#1f9d57";       // in-range vitals
-const HAIRLINE = "#c3cad3";    // flat-look border with more contrast
-const SHADOW_SOFT = "5px 5px 12px #c9d0de, -5px -5px 12px #ffffff";
+const HAIRLINE = "#b5cfcf";    // flat-look border with more contrast
+const SHADOW_SOFT = "5px 5px 11px #a9c2c2, -5px -5px 11px #ffffff, inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.4)";
 
 const VIEW_ROLES = ["Doctor", "Nurse", "Paramedic", "Super Admin"];
 const WRITE_NOTE_ROLES = ["Doctor", "Super Admin"];
@@ -36,9 +36,9 @@ export const canViewClinical = (role) => VIEW_ROLES.includes(role);
 // Flat fields, matching the app-wide input restyle (white + hairline border).
 // Teal focus ring comes from the global input:focus CSS in App.jsx.
 const inputStyle = {
-  width: "100%", padding: "10px 12px", borderRadius: 12, border: "1px solid #c3cad3",
+  width: "100%", padding: "10px 12px", borderRadius: 12, border: "1px solid #b5cfcf",
   fontSize: 15, outline: "none", boxSizing: "border-box", fontFamily: "inherit",
-  background: WHITE, color: INK, boxShadow: "none",
+  background: "#edf6f6", color: INK, boxShadow: "none",
   transition: "border-color 0.15s, box-shadow 0.15s",
 };
 
@@ -181,7 +181,7 @@ function Overlay({ title, onClose, children, isDirty }) {
         {/* Sticky header so the Close button stays reachable however far the form scrolls. */}
         <div style={{ position: "sticky", top: 0, zIndex: 3, background: SURFACE, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0 12px", marginBottom: 6, boxShadow: `0 1px 0 ${HAIRLINE}` }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: INK }}>{title}</div>
-          <button onClick={requestClose} aria-label="Close" style={{ background: WHITE, border: `1px solid ${HAIRLINE}`, borderRadius: 10, padding: 7, cursor: "pointer", display: "flex" }}><X size={18} color={MUTE} /></button>
+          <button className="neu-press" onClick={requestClose} aria-label="Close" style={{ background: "#e2eeee", border: "none", boxShadow: "3px 3px 7px #a9c2c2, -3px -3px 7px #ffffff, inset 1px 1px 1px #ffffff, inset -1px -1px 2px rgba(110,145,145,0.4)", borderRadius: 10, padding: 7, cursor: "pointer", display: "flex" }}><X size={18} color={MUTE} /></button>
         </div>
         {children}
       </div>
@@ -301,7 +301,7 @@ function VitalsBar({ data, title = "Vitals · recorded by nurse", note }) {
   if (has(d.weight_kg)) items.push({ l: "Wt", v: `${d.weight_kg}kg`, bad: false, ruled: false });
   if (has(d.height_cm)) items.push({ l: "Ht", v: `${d.height_cm}cm`, bad: false, ruled: false });
   return (
-    <div style={{ background: WHITE, border: `1px solid ${HAIRLINE}`, borderRadius: 12, padding: "8px 10px", marginBottom: 10, boxShadow: SHADOW_SOFT }}>
+    <div style={{ background: "#edf6f6", border: `1px solid ${HAIRLINE}`, borderRadius: 12, padding: "8px 10px", marginBottom: 10, boxShadow: SHADOW_SOFT }}>
       <div style={{ fontSize: 9.5, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".5px", marginBottom: items.length ? 6 : 0 }}>{title}</div>
       {items.length === 0
         ? <div style={{ fontSize: 12, color: FAINT }}>None recorded for this visit yet.</div>
@@ -320,7 +320,7 @@ function VitalsBar({ data, title = "Vitals · recorded by nurse", note }) {
 // A clean SOAP block: lettered badge + title, then its fields.
 function SoapSection({ letter, title, hint, children }) {
   return (
-    <div style={{ background: WHITE, borderRadius: 16, marginBottom: 10, boxShadow: SHADOW_SOFT, padding: "12px 14px 8px" }}>
+    <div style={{ background: "#edf6f6", borderRadius: 16, marginBottom: 10, boxShadow: SHADOW_SOFT, padding: "12px 14px 8px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
         <span style={{ width: 24, height: 24, borderRadius: 8, background: TEAL_TEXT, color: WHITE, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 800 }}>{letter}</span>
         <span style={{ fontWeight: 700, fontSize: 14, color: INK }}>{title}</span>
@@ -354,7 +354,7 @@ function NoteSnapshot({ allergy, lastVisit, lastVitals }) {
   const hasVitals = v.blood_pressure_systolic || v.pulse_rate || v.temperature || v.oxygen_saturation;
   if (!allergy && !lastVisit && !hasVitals) return null;
   const Tile = ({ label, value, bad }) => (
-    <div style={{ flex: 1, minWidth: 64, background: WHITE, border: "1px solid #c3cad3", borderRadius: 10, padding: "6px 4px", textAlign: "center" }}>
+    <div style={{ flex: 1, minWidth: 64, background: "#edf6f6", border: "1px solid #b5cfcf", borderRadius: 10, padding: "6px 4px", textAlign: "center" }}>
       <div style={{ fontSize: 14, fontWeight: 800, color: bad ? RED_TEXT : INK }}>{value}{bad ? " ▲" : ""}</div>
       <div style={{ fontSize: 9, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".4px" }}>{label}</div>
     </div>
@@ -363,7 +363,7 @@ function NoteSnapshot({ allergy, lastVisit, lastVitals }) {
     <div style={{ marginBottom: 12 }}>
       <AllergyBanner text={allergy} />
       {lastVisit && (
-        <div style={{ background: WHITE, borderRadius: 12, padding: "8px 11px", marginBottom: 8, boxShadow: SHADOW_SOFT }}>
+        <div style={{ background: "#edf6f6", borderRadius: 12, padding: "8px 11px", marginBottom: 8, boxShadow: SHADOW_SOFT }}>
           <div style={{ fontSize: 10.5, fontWeight: 700, color: FAINT, textTransform: "uppercase", letterSpacing: ".5px" }}>Last visit · {fmtDate(lastVisit.date)}</div>
           <div style={{ fontSize: 13, color: INK, marginTop: 1 }}>{lastVisit.diagnosis || lastVisit.chief_complaint || "—"}</div>
         </div>
@@ -385,7 +385,7 @@ function ChipRow({ options, onPick }) {
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "2px 0 12px" }}>
       {options.map((o) => (
-        <button key={o} type="button" onClick={() => onPick(o)} style={{ fontSize: 11.5, fontWeight: 600, padding: "5px 10px", borderRadius: 999, background: SUBTLE, color: MUTE, border: "1px solid #c3cad3", cursor: "pointer", fontFamily: "inherit" }}>+ {o}</button>
+        <button key={o} type="button" onClick={() => onPick(o)} style={{ fontSize: 11.5, fontWeight: 600, padding: "5px 10px", borderRadius: 999, background: SUBTLE, color: MUTE, border: "1px solid #b5cfcf", cursor: "pointer", fontFamily: "inherit" }}>+ {o}</button>
       ))}
     </div>
   );
@@ -615,7 +615,7 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
       </SoapSection>
 
       {canPrivate && (
-        <div style={{ background: WHITE, borderRadius: 16, marginBottom: 10, boxShadow: SHADOW_SOFT, padding: "6px 14px" }}>
+        <div style={{ background: "#edf6f6", borderRadius: 16, marginBottom: 10, boxShadow: SHADOW_SOFT, padding: "6px 14px" }}>
           <More label="Doctor's private notes (only doctors can see)" open={!!expanded.priv} onToggle={() => tog("priv")} count={filled(["doctor_private_notes"])}>
             <Fld label="Private notes"><Txt value={f.doctor_private_notes} onChange={set("doctor_private_notes")} rows={3} /></Fld>
           </More>
@@ -694,7 +694,7 @@ function NoteView({ visitId, note, readings = [], user, onClose }) {
       <Err message={error} />
       <VitalsList readings={readings} signedAt={note.completed_at} />
       {!readings.length && vitals.length > 0 && (
-        <div style={{ background: WHITE, borderRadius: 14, padding: 12, marginBottom: 10, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+        <div style={{ background: "#edf6f6", borderRadius: 14, padding: 12, marginBottom: 10, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
           {vitals.map(([k, label]) => (
             <div key={k} style={{ fontSize: 13 }}><span style={{ color: FAINT }}>{label}: </span><b style={isAbnormal(k, note[k]) ? ABN : undefined}>{note[k]}{isAbnormal(k, note[k]) ? " \u25b2" : ""}</b></div>
           ))}
@@ -718,7 +718,7 @@ function NoteView({ visitId, note, readings = [], user, onClose }) {
           <div style={{ fontSize: 11.5, fontWeight: 700, color: MUTE, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 6 }}>Addenda (dated corrections)</div>
           {addenda.length === 0 && <div style={{ fontSize: 13, color: FAINT, marginBottom: 6 }}>None. The signed note above cannot be edited; add a dated addendum to correct or extend it.</div>}
           {addenda.map((ad) => (
-            <div key={ad.id} style={{ background: WHITE, borderRadius: 12, padding: "9px 12px", marginBottom: 6 }}>
+            <div key={ad.id} style={{ background: "#edf6f6", borderRadius: 12, padding: "9px 12px", marginBottom: 6 }}>
               <div style={{ fontSize: 11.5, color: FAINT }}>{fmtDateTime(ad.created_at)} · {ad.added_by_name} ({ad.added_by_role})</div>
               <div style={{ fontSize: 13.5, color: INK, whiteSpace: "pre-wrap" }}>{ad.body}</div>
             </div>
@@ -776,7 +776,7 @@ export function WaitingRoom({ user, rows, error, onOpen }) {
   if (!canViewClinical(role)) return null;
   const canWrite = WRITE_NOTE_ROLES.includes(role);
   return (
-    <div style={{ background: WHITE, borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
+    <div style={{ background: "#edf6f6", borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
         <Stethoscope size={17} color={TEAL} />
         <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>Waiting room</div>
@@ -918,7 +918,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   }
 
   return (
-    <div style={{ background: WHITE, borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
+    <div style={{ background: "#edf6f6", borderRadius: 18, padding: 14, marginBottom: 14, boxShadow: SHADOW_SOFT }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
         <Stethoscope size={17} color={TEAL} />
         <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>Clinical record</div>
@@ -991,7 +991,7 @@ export function PatientClinicalHistory({ patientId, user }) {
       {rows === null ? <div style={{ fontSize: 13, color: FAINT }}>Loading...</div>
         : rows.length === 0 ? <div style={{ fontSize: 13, color: FAINT }}>No completed clinic visits on record yet.</div>
         : rows.map((r) => (
-          <div key={r.id} style={{ background: WHITE, borderRadius: 14, padding: "10px 12px", marginBottom: 8, boxShadow: SHADOW_SOFT }}>
+          <div key={r.id} style={{ background: "#edf6f6", border: "1px solid #c9dddd", borderRadius: 14, padding: "10px 12px", marginBottom: 8 }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: FAINT }}>
               <span>{fmtDate(r.date)}</span><span>{r.doctor_name ? `Dr ${String(r.doctor_name).replace(/^dr\.?\s*/i, "")}` : ""}</span>
             </div>

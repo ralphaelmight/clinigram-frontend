@@ -65,7 +65,7 @@ const css = `
 .cg-content{position:relative;display:flex;flex-direction:column;align-items:center;}
 
 .cg-logo{position:relative;width:112px;height:112px;border-radius:30px;background:#fff;
-  display:flex;align-items:center;justify-content:center;box-shadow:0 20px 50px rgba(0,0,0,.28);
+  display:flex;align-items:center;justify-content:center;box-shadow:14px 14px 32px rgba(110,0,0,.45),-12px -12px 28px rgba(255,120,105,.55),inset 3px 3px 5px #fff,inset -3px -3px 7px rgba(110,145,145,.45);
   opacity:0;transform:scale(.82);animation:cgLogo .75s ${EASE} .1s forwards;will-change:transform,opacity;}
 .cg-logo img{width:96px;height:96px;border-radius:24px;object-fit:cover;}
 /* one gentle glow pulse behind the tile */
@@ -84,7 +84,7 @@ const css = `
 @keyframes cgSub{to{opacity:1;letter-spacing:4px}}
 
 .cg-dots{position:absolute;bottom:44px;display:flex;gap:7px;opacity:0;animation:cgDotsIn .4s ease .95s forwards;}
-.cg-dots span{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.6);animation:cgPulse 1s ease-in-out infinite;}
+.cg-dots span{width:10px;height:10px;border-radius:50%;background:#ff4a3a;box-shadow:3px 3px 6px rgba(110,0,0,.5),-2px -2px 5px rgba(255,140,125,.7),inset 1px 1px 2px rgba(255,255,255,.6);animation:cgPulse 1s ease-in-out infinite;}
 .cg-dots span:nth-child(2){animation-delay:.2s}
 .cg-dots span:nth-child(3){animation-delay:.4s}
 @keyframes cgDotsIn{to{opacity:1}}
