@@ -9,8 +9,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
 import { applyA11y } from "./utils/a11y.js";
 import { whenIdle } from "./lib/safeReload.js";
+import { clearOldBiometricTokens } from "./lib/passkey.js";
 
 // Apply saved accessibility prefs before first paint (no flash of unstyled content).
+clearOldBiometricTokens();
 applyA11y();
 
 // Capture the PWA install prompt as early as possible (Chrome/Android fires it

@@ -28,6 +28,7 @@ import { can } from "./utils/roles";
 import { MoneyHead, MoneyBreakdown } from "./components/Money.jsx";
 import { ClinicalSection, AllergyNotice, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
 import VisitItemActions from "./components/VisitItemActions.jsx";
+import { isBiometricAvailable, hasBiometric, prepareEnrolment, finishEnrolment, biometricSignIn } from "./lib/passkey.js";
 
 /* ----------------------------- brand tokens ----------------------------- */
 
@@ -819,77 +820,17 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-/* ── Biometric helpers ─────────────────────────────────────────────────────── */
-const BIO_KEY = (staffId) => `cg_bio_${staffId}`;
-
-async function isBiometricAvailable() {
+async function locationFor(user) {
+  if (user.role === "Super Admin") return { lat: null, lng: null };
   try {
-    return !!(window.PublicKeyCredential &&
-      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-  } catch { return false; }
+    const pos = await new Promise((res, rej) =>
+      navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
+    );
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch { return { lat: null, lng: null }; }
 }
 
-function getBioRecord(staffId) {
-  try { return JSON.parse(localStorage.getItem(BIO_KEY(staffId)) || "null"); } catch { return null; }
-}
-
-function b64ToUint8(b64) {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-function uint8ToB64(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
-}
-
-async function enrollBiometric(staffId, staffName) {
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  const cred = await navigator.credentials.create({
-    publicKey: {
-      challenge,
-      rp: { name: "Clinigram FM", id: window.location.hostname },
-      user: {
-        id: new TextEncoder().encode(staffId),
-        name: staffName,
-        displayName: staffName,
-      },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: {
-        authenticatorAttachment: "platform",
-        userVerification: "required",
-        residentKey: "preferred",
-      },
-      timeout: 60000,
-    },
-  });
-  const credId = uint8ToB64(cred.rawId);
-  const existing = getBioRecord(staffId) || {};
-  localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...existing, credId }));
-  return credId;
-}
-
-async function triggerBiometric(staffId) {
-  const rec = getBioRecord(staffId);
-  if (!rec?.credId) throw new Error("No biometric enrolled");
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      allowCredentials: [{ type: "public-key", id: b64ToUint8(rec.credId) }],
-      userVerification: "required",
-      timeout: 60000,
-    },
-  });
-  return rec.token || null;
-}
-
-function saveBioToken(staffId, token) {
-  const rec = getBioRecord(staffId);
-  if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
-}
-
-function removeBioEnrollment(staffId) {
-  localStorage.removeItem(BIO_KEY(staffId));
-}
-/* ─────────────────────────────────────────────────────────────────────────── */
+const biometricError = (err) => (err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
 
 function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
   const active = staffList.filter((u) => u.active);
@@ -903,11 +844,9 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
     setBioUser(u.id);
     setBioError("");
     try {
-      const token = await triggerBiometric(u.id);
-      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
-      await onBioLogin(u, token);
+      await onBioLogin(u);
     } catch (err) {
-      setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+      setBioError(biometricError(err));
     } finally {
       setBioUser(null);
     }
@@ -929,7 +868,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
           <CalendarDays size={17} /> View duty roster
         </button>
         {active.map((u) => {
-          const hasBio = !!getBioRecord(u.id)?.credId;
+          const hasBio = hasBiometric(u.id);
           return (
             <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "12px 14px", marginBottom: 10, cursor: "pointer" }}>
               <Avatar name={u.name} role={u.role} />
@@ -962,32 +901,24 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const [pendingUser, setPendingUser] = useState(null);
   const signingIn = useRef(false);
 
-  const hasBio = !!getBioRecord(user.id)?.credId;
+  const hasBio = hasBiometric(user.id);
+  const enrolment = useRef(null);
 
   useEffect(() => {
     isBiometricAvailable().then(setBioAvailable);
   }, []);
-
-  const getLocation = async () => {
-    if (user.role === "Super Admin") return { lat: null, lng: null };
-    try {
-      const pos = await new Promise((res, rej) =>
-        navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
-      );
-      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    } catch { return { lat: null, lng: null }; }
-  };
 
   const submit = async () => {
     if (signingIn.current) return;
     signingIn.current = true;
     setBusy(true); setError("");
     try {
-      const { lat, lng } = await getLocation();
+      const { lat, lng } = await locationFor(user);
       const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
       setToken(r.token);
-      saveBioToken(user.id, r.token);
-      if (bioAvailable && !hasBio) {
+      // Offered only if the server can take it; otherwise sign straight in.
+      enrolment.current = bioAvailable && !hasBio ? await prepareEnrolment(pin).catch(() => null) : null;
+      if (enrolment.current) {
         setPendingUser(r.user);
         setEnrollPrompt(true);
       } else {
@@ -1004,22 +935,16 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const triggerBio = async () => {
     setBusy(true); setError("");
     try {
-      const token = await triggerBiometric(user.id);
-      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
-      setToken(token);
-      const me = await checkSignIn();
-      saveBioToken(user.id, getToken());
-      onSuccess(me);
+      onSuccess(await biometricSignIn(user.id, () => locationFor(user)));
     } catch (err) {
-      setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+      setError(biometricError(err));
       setBusy(false);
     }
   };
 
   const doEnroll = async () => {
     try {
-      await enrollBiometric(user.id, user.name);
-      saveBioToken(user.id, getToken());
+      await finishEnrolment(user.id, enrolment.current);
     } catch { /* user declined or not available — that's fine */ }
     setEnrollPrompt(false);
     onSuccess(pendingUser);
@@ -1169,17 +1094,8 @@ function AuthGate({ onLogin }) {
   if (staffList.length === 0) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
-  const handleBioLogin = async (u, token) => {
-    setToken(token);
-    try {
-      const me = await checkSignIn();
-      saveBioToken(u.id, getToken());
-      onLogin(me);
-    } catch (e) {
-      setToken(null);
-      removeBioEnrollment(u.id);
-      setPicked(u);
-    }
+  const handleBioLogin = async (u) => {
+    onLogin(await biometricSignIn(u.id, () => locationFor(u)));
   };
 
   if (picked) {
