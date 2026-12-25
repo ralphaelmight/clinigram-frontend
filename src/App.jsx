@@ -886,6 +886,13 @@ function saveBioToken(staffId, token) {
   if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
 }
 
+// Signing out ends the sign-in, so forget its token. The fingerprint stays set up and works again
+// after the next PIN sign-in.
+function removeBioToken(staffId) {
+  const rec = getBioRecord(staffId);
+  if (rec?.token) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ credId: rec.credId }));
+}
+
 function removeBioEnrollment(staffId) {
   localStorage.removeItem(BIO_KEY(staffId));
 }
@@ -904,7 +911,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
     setBioError("");
     try {
       const token = await triggerBiometric(u.id);
-      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
+      if (!token) { setBioError("Sign in with your PIN first"); setBioUser(null); return; }
       await onBioLogin(u, token);
     } catch (err) {
       setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
@@ -1005,7 +1012,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
     setBusy(true); setError("");
     try {
       const token = await triggerBiometric(user.id);
-      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
+      if (!token) { setError("Sign in with your PIN first"); setBusy(false); return; }
       setToken(token);
       const me = await checkSignIn();
       saveBioToken(user.id, getToken());
@@ -4535,9 +4542,10 @@ export default function App() {
   const handleLogout = useCallback(async (reason) => {
     const leftBuilding = reason === "left_building";
     try { await api.post("/api/auth/logout", leftBuilding ? { reason } : {}); } catch { /* best-effort */ }
+    removeBioToken(currentUser?.id);
     setToken(null); forgetSignedInData(); setCurrentUser(null); setTab("dashboard"); setShowSettings(false);
     if (leftBuilding) setSignedOutNotice("You were signed out because you left the clinic.");
-  }, []);
+  }, [currentUser?.id]);
 
   const { countdown: geofenceCountdown, locationOff } = useClinicPresence(currentUser, locationsCol, handleLogout);
   const showPresenceBar = geofenceCountdown !== null || locationOff;
