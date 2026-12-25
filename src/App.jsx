@@ -35,30 +35,35 @@ const RED        = "#e93223";   // brand-red
 const RED_TEXT = "#c4261a";
 const RED_ALT    = "#fc0101";   // brand-red-alt (gradient end)
 const TEAL       = "#5db2b6";   // brand-teal
-const TEAL_TEXT = "#22757a";
+const TEAL_TEXT = "#1b6c70";
 const TEAL_ALT   = "#42b4b8";   // brand-teal-alt (gradient end)
 const WHITE      = "#ffffff";
 const BRAND_DARK = "#17181a";
 const INK        = "#1a1a2e";   // primary text
-// Page background: pure white so neumorphic tiles (SURFACE) lift visibly off it
-const PAGE_BG    = "#ffffff";   // page / screen background
-// Telemed-matched surface: warm off-white that makes neumorphic shadows visible
-const SURFACE    = "#f2f4f8";   // cards, tiles, topbar, nav pill, inputs
-const SUBTLE     = "#f5f7fa";   // hover fills, dividers, chips
+// Page and raised pieces share one mint ground (same as clinigram.app)
+const PAGE_BG    = "#e2eeee";   // page / screen background
+// Matches clinigram.app (--color-mist)
+const SURFACE    = "#e2eeee";   // cards, tiles, topbar, nav pill, inputs
+const SUBTLE     = "#ebf4f4";   // hover fills, dividers, chips
 const MUTE       = "#545b66";   // gray-500
-const FAINT      = "#667085";   // gray-400
-const LINE       = "#e5e7eb";   // gray-200
+const FAINT      = "#56606f";   // gray-400
+const LINE       = "#cfdfdf";   // gray-200
 
 // aliases kept for backward compat with existing code
 const BG   = SURFACE;
 
 // Neumorphic shadows — matched to telemed design tokens
 // Two-shadow technique: dark down-right + white highlight up-left
-const SHADOW_CARD  = "8px 8px 20px #c4ccd8, -8px -8px 20px #ffffff";
-const SHADOW_SOFT  = "5px 5px 12px #c9d0de, -5px -5px 12px #ffffff";
-const SHADOW_INSET = "inset 4px 4px 10px #c4ccd8, inset -4px -4px 10px #ffffff";
-const SHADOW_CTA   = "6px 8px 18px -4px rgba(233,50,35,0.42), -4px -4px 10px #ffffff";
-const SHADOW_TEAL  = "0 10px 24px -8px rgba(66,180,184,0.40)";
+const SHADOW_CARD  = "8px 8px 17px #a9c2c2, -8px -8px 17px #ffffff, inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.4)";
+const SHADOW_SOFT  = "5px 5px 11px #a9c2c2, -5px -5px 11px #ffffff, inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.4)";
+const SHADOW_INSET = "inset 5px 5px 10px #a9c2c2, inset -5px -5px 10px #ffffff";
+const SHADOW_CTA   = "7px 8px 16px #a5bfbf, -6px -6px 14px #ffffff, inset 2px 2px 2px rgba(255,255,255,0.4), inset -2px -2px 4px rgba(80,8,0,0.45)";
+const SHADOW_TEAL  = "7px 8px 16px #a5bfbf, -6px -6px 14px #ffffff, inset 2px 2px 2px rgba(255,255,255,0.35), inset -2px -2px 4px rgba(0,25,26,0.45)";
+// Small controls (chips, switches, close buttons): the raised look, scaled down.
+const SHADOW_CHIP  = "3px 3px 7px #a9c2c2, -3px -3px 7px #ffffff, inset 1px 1px 1px #ffffff, inset -1px -1px 2px rgba(110,145,145,0.4)";
+const SHADOW_TRACK = "inset 3px 3px 7px #a9c2c2, inset -3px -3px 7px #ffffff";
+// Raised on the red sign-in screens, where a white highlight would glare.
+const SHADOW_ON_RED = "5px 6px 13px rgba(120,10,0,0.45), -4px -4px 11px rgba(255,140,120,0.45), inset 2px 2px 2px #ffffff, inset -2px -2px 3px rgba(110,145,145,0.4)";
 
 const REVENUE_CATEGORIES = ["Consultation", "Folder Opening", "Procedure", "Investigation", "Admission", "Pharmacy Sale", "Other"];
 const EXPENSE_CATEGORIES = ["Salaries", "Utilities", "Supplies Purchase", "Equipment", "Maintenance", "Other"];
@@ -331,9 +336,13 @@ function TopBar({ title, subtitle, onSettings, children }) {
   );
 }
 
-function Card({ children, style, ...rest }) {
+function Card({ children, style, flat, ...rest }) {
+  // flat = a row in a long list: hairline edge, no depth, so lists stay easy to scan
+  const look = flat
+    ? { background: "#edf6f6", borderRadius: 14, padding: "14px 16px", border: "1px solid #c9dddd" }
+    : { background: SURFACE, borderRadius: "24px 24px 24px 10px", padding: 20, boxShadow: SHADOW_CARD };
   return (
-    <div {...rest} style={{ background: SURFACE, borderRadius: 24, padding: 20, boxShadow: SHADOW_CARD, ...style }}>
+    <div {...rest} style={{ ...look, ...style }}>
       {children}
     </div>
   );
@@ -341,7 +350,7 @@ function Card({ children, style, ...rest }) {
 
 function SkeletonCard({ rows = 2, style }) {
   const shimmer = {
-    background: "linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%)",
+    background: "linear-gradient(90deg, #d3e4e4 25%, #ebf4f4 50%, #d3e4e4 75%)",
     backgroundSize: "200% 100%",
     animation: "shimmer 1.5s infinite",
     borderRadius: 8,
@@ -403,7 +412,7 @@ function FAB({ onClick, label = "Add" }) {
       className="fm-fab"
       style={{
         position: "fixed", bottom: 92, right: 18, zIndex: 30,
-        background: `linear-gradient(180deg, #26838a 0%, #1f6f75 100%)`,
+        background: `linear-gradient(145deg, #288286 0%, #1c5f63 100%)`,
         color: WHITE, border: "none", borderRadius: 28,
         padding: "13px 20px", display: "flex", alignItems: "center", gap: 6,
         fontWeight: 700, fontSize: 14, boxShadow: SHADOW_TEAL,
@@ -461,13 +470,13 @@ function Sheet({ title, onClose, children, onBack }) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             {onBack && (
-              <button onClick={onBack} aria-label="Back" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 7, cursor: "pointer", flexShrink: 0 }}>
+              <button className="neu-press" onClick={onBack} aria-label="Back" style={{ background: SURFACE, boxShadow: SHADOW_CHIP, border: "none", borderRadius: 10, padding: 7, cursor: "pointer", flexShrink: 0 }}>
                 <ArrowLeft size={16} color={MUTE} />
               </button>
             )}
             <div style={{ fontSize: 17, fontWeight: 700, color: INK, letterSpacing: "-0.015em", minWidth: 0 }}>{title}</div>
           </div>
-          <button onClick={requestClose} aria-label="Close" style={{ background: SUBTLE, border: "none", borderRadius: 10, padding: 9, cursor: "pointer", flexShrink: 0, display: "flex" }}>
+          <button className="neu-press" onClick={requestClose} aria-label="Close" style={{ background: SURFACE, boxShadow: SHADOW_CHIP, border: "none", borderRadius: 10, padding: 9, cursor: "pointer", flexShrink: 0, display: "flex" }}>
             <X size={18} color={MUTE} />
           </button>
         </div>
@@ -487,13 +496,13 @@ function Field({ label, children, style }) {
   );
 }
 
-// Flat, high-contrast fields (white surface + hairline border) — the one restyle
-// applied app-wide. Keeps the teal focus ring from the global input:focus CSS.
+// Carved fields with a hairline edge, so they stay findable in bright light.
+// Keeps the teal focus ring from the global input:focus CSS.
 const inputStyle = {
-  width: "100%", padding: "11px 12px", borderRadius: 12, border: "1px solid #c3cad3",
+  width: "100%", padding: "11px 12px", borderRadius: 14, border: "1px solid rgba(29,116,120,0.3)",
   fontSize: 15, outline: "none", boxSizing: "border-box", fontFamily: "inherit",
-  background: WHITE, color: INK,
-  boxShadow: "none",
+  background: SURFACE, color: INK,
+  boxShadow: "inset 3px 3px 7px #a9c2c2, inset -3px -3px 7px #ffffff",
   transition: "border-color 0.15s, box-shadow 0.15s",
 };
 
@@ -535,7 +544,7 @@ function PrimaryButton({ children, onClick, disabled, color, teal }) {
     ? "#d1d5db"
     : teal
     ? `linear-gradient(180deg, #26838a 0%, #1f6f75 100%)`
-    : `linear-gradient(180deg, #f2402d 0%, #e42a1b 100%)`;
+    : `linear-gradient(145deg, #e2321f 0%, #b81d10 100%)`;
   const shadow = disabled ? "none" : teal ? SHADOW_TEAL : SHADOW_CTA;
   // `color` prop kept for backward compat but gradient takes precedence when not disabled
   return (
@@ -545,7 +554,7 @@ function PrimaryButton({ children, onClick, disabled, color, teal }) {
       aria-busy={pending}
       style={{
         width: "100%", background: bg, color: WHITE, border: "none",
-        borderRadius: 16, padding: "13px 0", fontSize: 15, fontWeight: 700,
+        borderRadius: 999, padding: "13px 0", fontSize: 15, fontWeight: 700,
         cursor: pending ? "wait" : disabled ? "not-allowed" : "pointer",
         opacity: pending ? 0.7 : 1,
         marginTop: 6, display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
@@ -580,7 +589,7 @@ function EmptyState({ icon, text, sub, col }) {
       <div role="alert" style={{ textAlign: "center", padding: "36px 20px", color: MUTE }}>
         <div style={{ fontSize: 14.5, fontWeight: 600 }}>Couldn&apos;t load this list</div>
         <div style={{ fontSize: 13, margin: "4px 0 12px" }}>{col.error}</div>
-        <button type="button" onClick={col.refresh} style={{ background: WHITE, color: INK, border: "1px solid #c3cad3", borderRadius: 12, padding: "9px 18px", fontWeight: 600, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit" }}>Try again</button>
+        <button type="button" onClick={col.refresh} style={{ background: "#edf6f6", color: INK, border: "1px solid #b5cfcf", borderRadius: 12, padding: "9px 18px", fontWeight: 600, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit" }}>Try again</button>
       </div>
     );
   }
@@ -604,7 +613,7 @@ function SearchBar({ value, onChange, placeholder }) {
 
 function Row({ label, value, color, bold }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderTop: `1px solid #F1F4F6`, fontSize: 13.5 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderTop: `1px solid #ebf4f4`, fontSize: 13.5 }}>
       <span style={{ color: MUTE }}>{label}</span>
       <span style={{ fontWeight: bold ? 800 : 700, color: color || INK }}>{value}</span>
     </div>
@@ -613,7 +622,7 @@ function Row({ label, value, color, bold }) {
 
 function LockedRow({ label }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderTop: `1px solid #F1F4F6`, fontSize: 13.5 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderTop: `1px solid #ebf4f4`, fontSize: 13.5 }}>
       <span style={{ color: MUTE }}>{label}</span>
       <span style={{ display: "flex", alignItems: "center", gap: 4, color: FAINT, fontWeight: 700 }}><Lock size={12} /> Admin only</span>
     </div>
@@ -799,7 +808,7 @@ function CreateAdminScreen({ onDone }) {
 
   return (
     <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-      <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
+      <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}><ClinigramMark size={48} /></div>
         <div style={{ fontWeight: 800, fontSize: 17, color: INK, marginBottom: 2 }}>Welcome to Clinigram Facility Manager</div>
         <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 18 }}>Set up the first Admin account for your facility</div>
@@ -925,13 +934,13 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
         </div>
       )}
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
-        <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: "rgba(255,255,255,0.14)", color: WHITE, border: "1.5px solid rgba(255,255,255,0.7)", borderRadius: 14, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
+        <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: SURFACE, color: RED_TEXT, border: "none", boxShadow: SHADOW_ON_RED, borderRadius: 999, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
           <CalendarDays size={17} /> View duty roster
         </button>
         {active.map((u) => {
           const hasBio = !!getBioRecord(u.id)?.credId;
           return (
-            <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "12px 14px", marginBottom: 10, cursor: "pointer" }}>
+            <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: SURFACE, border: "none", borderRadius: 18, padding: "12px 14px", marginBottom: 14, cursor: "pointer", boxShadow: SHADOW_ON_RED }}>
               <Avatar name={u.name} role={u.role} />
               <div style={{ textAlign: "left", flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>{u.name}</div>
@@ -1028,7 +1037,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   if (enrollPrompt) {
     return (
       <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-        <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
+        <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
           <div style={{ width: 60, height: 60, borderRadius: 18, background: "#FFF0EF", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 14px" }}>
             <Fingerprint size={30} color={RED} />
           </div>
@@ -1045,8 +1054,8 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
 
   return (
     <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, position: "relative" }}>
-      <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center", position: "relative" }}>
-        <button onClick={onBack} style={{ position: "absolute", top: 14, left: 14, background: "#F4F5F6", border: "none", borderRadius: 9, padding: 6, cursor: "pointer" }}><ArrowLeft size={16} color={MUTE} /></button>
+      <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center", position: "relative" }}>
+        <button className="neu-press" aria-label="Back" onClick={onBack} style={{ position: "absolute", top: 14, left: 14, background: SURFACE, boxShadow: SHADOW_CHIP, border: "none", borderRadius: 9, padding: 6, cursor: "pointer" }}><ArrowLeft size={16} color={MUTE} /></button>
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}><Avatar name={user.name} role={user.role} size={52} /></div>
         <div style={{ fontWeight: 800, fontSize: 16, color: INK }}>{user.name}</div>
         <div style={{ marginBottom: 16 }}><RoleBadge role={user.role} /></div>
@@ -1069,7 +1078,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
 function ConnectionError({ onRetry }) {
   return (
     <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-      <div style={{ background: WHITE, borderRadius: 18, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
+      <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
         <WifiOff size={36} color={RED} style={{ marginBottom: 10 }} />
         <div style={{ fontWeight: 800, fontSize: 16, color: INK, marginBottom: 6 }}>Can't reach the server</div>
         <div style={{ fontSize: 13, color: MUTE, marginBottom: 16, lineHeight: 1.5 }}>
@@ -1090,7 +1099,7 @@ function BranchSelectScreen({ locations, onPick }) {
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Which location are you signing in from?</div>
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
         {locations.map((loc) => (
-          <button key={loc.id} onClick={() => onPick(loc)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: WHITE, border: "none", borderRadius: 14, padding: "14px 16px", marginBottom: 10, cursor: "pointer" }}>
+          <button key={loc.id} onClick={() => onPick(loc)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: "#edf6f6", border: "none", borderRadius: 14, padding: "14px 16px", marginBottom: 10, cursor: "pointer" }}>
             <div style={{ width: 36, height: 36, borderRadius: 10, background: "#EAF8F8", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <LayoutDashboard size={18} color={TEAL} />
             </div>
@@ -1153,7 +1162,7 @@ function AuthGate({ onLogin }) {
   if (!branch) return <BranchSelectScreen locations={locations} onPick={setBranch} />;
   if (unregistered) {
     return (
-      <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: WHITE }}>
+      <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: PAGE_BG }}>
         <div style={{ width: "100%", maxWidth: 360 }}>
           <div style={{ fontSize: 18, fontWeight: 700, color: INK, marginBottom: 8 }}>This device isn't registered</div>
           <div style={{ fontSize: 13.5, color: MUTE, marginBottom: 14, lineHeight: 1.5 }}>Ask an Admin for a device code (Settings, then “Code for another device”) and paste it here.</div>
@@ -1446,12 +1455,12 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
           <>
             <PrimaryButton color={RED} onClick={save} disabled={busy}><Save size={16} /> Save changes</PrimaryButton>
             {existing.role === "Nurse" && existing.active && (
-              <div style={{ marginTop: 12, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: WHITE, opacity: savingMatron ? 0.6 : 1 }}>
+              <div style={{ marginTop: 12, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: "#edf6f6", opacity: savingMatron ? 0.6 : 1 }}>
                 <ToggleRow label="Matron" sub="Can make and edit the duty roster" on={!!existing.is_matron} onChange={(v) => setMatron(existing, v)} />
               </div>
             )}
             {existing.role === "Nurse" && existing.active && (
-              <div style={{ marginTop: 8, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: WHITE, opacity: savingResults ? 0.6 : 1 }}>
+              <div style={{ marginTop: 8, padding: "4px 12px", border: `1px solid ${LINE}`, borderRadius: 12, background: "#edf6f6", opacity: savingResults ? 0.6 : 1 }}>
                 <ToggleRow label="Generate investigation results" sub="Can create lab/investigation reports on the letterhead" on={!!existing.can_generate_results} onChange={(v) => setResultsAccess(existing, v)} />
               </div>
             )}
@@ -1489,7 +1498,7 @@ function ManageUsers({ staffCol, currentUser, onClose, locations = [] }) {
   return (
     <Sheet title="Manage staff accounts" onClose={onClose}>
       {users.map((u) => (
-        <button key={u.id} onClick={() => openEdit(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 9, cursor: "pointer", opacity: u.active ? 1 : 0.5 }}>
+        <button key={u.id} onClick={() => openEdit(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 9, cursor: "pointer", opacity: u.active ? 1 : 0.5 }}>
           <Avatar name={u.name} role={u.role} size={34} />
           <div style={{ textAlign: "left", flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 14 }}>{u.name}{u.id === currentUser.id ? " (you)" : ""}</div>
@@ -1548,11 +1557,11 @@ function InvestigationRecipeEditor({ service, inventory, onMutate }) {
     <Field label="Consumables used (deducted from stock per investigation run)">
       {loaded && recipes.length === 0 && <div style={{ fontSize: 12, color: FAINT, marginBottom: 8 }}>No consumables linked yet — this investigation won't deduct any stock.</div>}
       {recipes.map((r) => (
-        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid #F1F4F6` }}>
+        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid #ebf4f4` }}>
           <div style={{ flex: 1, fontSize: 13 }}>{r.inventory_item_name}</div>
           <RecipeQty key={`${r.id}:${r.quantity_used}`} initial={r.quantity_used} onSave={(v) => updateQty(r, v)} />
           <span style={{ fontSize: 12, color: FAINT }}>{r.inventory_item_unit}</span>
-          <TapButton onClick={() => removeRecipe(r)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={14} color="#D9DEE1" /></TapButton>
+          <TapButton onClick={() => removeRecipe(r)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={14} color="#d3e4e4" /></TapButton>
         </div>
       ))}
       <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
@@ -1642,7 +1651,7 @@ function ManageServices({ servicesCol, inventoryCol, onClose }) {
           <div key={cat} style={{ marginBottom: 14 }}>
             <div style={{ fontSize: 12.5, fontWeight: 700, color: TEAL_TEXT, marginBottom: 6 }}>{cat}</div>
             {items.map((s) => (
-              <button key={s.id} onClick={() => openEdit(s)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7, cursor: "pointer", opacity: s.active ? 1 : 0.5 }}>
+              <button key={s.id} onClick={() => openEdit(s)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7, cursor: "pointer", opacity: s.active ? 1 : 0.5 }}>
                 <span style={{ fontSize: 13.5, fontWeight: 600 }}>{s.name}{!s.active ? " (inactive)" : ""}</span>
                 <span style={{ fontSize: 13.5, fontWeight: 700, color: RED_TEXT }}>{fmtNaira(s.price)}</span>
               </button>
@@ -1725,7 +1734,7 @@ function ReportSignature({ onClose }) {
       <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Medical Laboratory Scientist" /></Field>
       <Field label="Signature">
         {sigB64 ? (
-          <div style={{ border: `1px solid ${LINE}`, borderRadius: 12, padding: 10, background: WHITE, textAlign: "center" }}>
+          <div style={{ border: `1px solid ${LINE}`, borderRadius: 12, padding: 10, background: "#edf6f6", textAlign: "center" }}>
             <img src={`data:image/png;base64,${sigB64}`} alt="Signature" style={{ maxWidth: "100%", maxHeight: 90 }} />
             <div style={{ marginTop: 8 }}><GhostButton color={RED} onClick={() => { setSigB64(null); setSigChanged(true); }}><X size={14} /> Remove signature</GhostButton></div>
           </div>
@@ -1872,7 +1881,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
                 </button>
               </div>
               {geoEdit === loc.id && (
-                <div style={{ padding: "10px 12px 12px", borderTop: `1px solid ${LINE}`, background: "#F8FAFA" }}>
+                <div style={{ padding: "10px 12px 12px", borderTop: `1px solid ${LINE}`, background: "#ebf4f4" }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: INK, marginBottom: 8 }}>Geofence & shift time</div>
                   <ErrorBanner message={geoError} />
                   <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -2007,7 +2016,7 @@ function AuditList({ auditCol }) {
         <EmptyState col={auditCol} icon={<ScrollText size={36} />} text={q ? "No matching entry" : "No activity logged yet"} />
       ) : (
         shown.map((e, i) => (
-          <div key={e.id || i} style={{ padding: "8px 0", borderTop: "1px solid #F1F4F6" }}>
+          <div key={e.id || i} style={{ padding: "8px 0", borderTop: "1px solid #ebf4f4" }}>
             <div style={{ fontSize: 13, fontWeight: 600 }}>{e.action}</div>
             <div style={{ fontSize: 11, color: FAINT }}>{e.by_name || "Unknown"}{e.by_role ? ` (${e.by_role})` : ""} · {fmtDateTime(e.at)}</div>
           </div>
@@ -2033,8 +2042,8 @@ function RecipeQty({ initial, onSave }) {
 
 function SettingsRow({ icon, label, onClick, danger, right }) {
   return (
-    <TapButton onClick={onClick} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "13px 14px", marginBottom: 9, cursor: "pointer" }}>
-      <div style={{ width: 30, height: 30, borderRadius: 9, background: "#F6F7F8", display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</div>
+    <TapButton onClick={onClick} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "13px 14px", marginBottom: 9, cursor: "pointer" }}>
+      <div style={{ width: 30, height: 30, borderRadius: 9, background: "#ebf4f4", display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</div>
       <span style={{ fontSize: 14, fontWeight: 600, color: danger ? RED_TEXT : INK, flex: 1, textAlign: "left" }}>{label}</span>
       {right || <ChevronRight size={16} color={FAINT} />}
     </TapButton>
@@ -2255,14 +2264,14 @@ function PriceListViewSheet({ services = [], onClose }) {
         const isOpen = !!open[cat];
         return (
           <div key={cat} style={{ marginBottom: 8 }}>
-            <button onClick={() => toggle(cat)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "11px 12px", cursor: "pointer", fontFamily: "inherit" }}>
+            <button onClick={() => toggle(cat)} style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "11px 12px", cursor: "pointer", fontFamily: "inherit" }}>
               <span style={{ fontSize: 13.5, fontWeight: 700, color: TEAL_TEXT }}>{cat} <span style={{ color: FAINT, fontWeight: 600 }}>({items.length})</span></span>
               <ChevronRight size={16} color={MUTE} style={{ transform: isOpen ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
             </button>
             {isOpen && (
               <div style={{ marginTop: 7 }}>
                 {items.map((s) => (
-                  <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7 }}>
+                  <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "10px 12px", marginBottom: 7 }}>
                     <span style={{ fontSize: 13.5, fontWeight: 600 }}>{s.name}</span>
                     <span style={{ fontSize: 13.5, fontWeight: 700, color: RED_TEXT }}>{fmtNaira(s.price)}</span>
                   </div>
@@ -2368,7 +2377,7 @@ function MonthGrid({ roster, date, setDate }) {
             <button key={d} type="button" onClick={() => setDate(d)} aria-pressed={active} aria-label={`${showDate(d, { weekday: "long", day: "numeric", month: "long" })}: ${count} on duty`} style={{
               minWidth: 0, minHeight: 46, padding: "4px 0", borderRadius: 10, cursor: "pointer", fontFamily: "inherit",
               display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between",
-              background: active ? RED : WHITE, border: `1.5px solid ${active ? RED : d === today ? RED : LINE}`,
+              background: active ? RED : "#edf6f6", border: `1.5px solid ${active ? RED : d === today ? RED : LINE}`,
             }}>
               <span style={{ fontSize: 13, fontWeight: 800, color: active ? WHITE : d === today ? RED_TEXT : INK }}>{i + 1}</span>
               <span style={{
@@ -2389,7 +2398,7 @@ function ViewToggle({ view, setView }) {
       {[["week", "Week"], ["month", "Month"]].map(([key, label]) => (
         <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key} style={{
           flex: 1, padding: "8px 0", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700,
-          background: view === key ? WHITE : "transparent", color: view === key ? RED_TEXT : MUTE,
+          background: view === key ? "#edf6f6" : "transparent", color: view === key ? RED_TEXT : MUTE,
           boxShadow: view === key ? "0 1px 4px rgba(26,26,46,0.14)" : "none",
         }}>{label}</button>
       ))}
@@ -2419,7 +2428,7 @@ function DatePicker({ mainDate, picked, setPicked }) {
           return (
             <button key={d} type="button" disabled={d === mainDate} onClick={() => toggle(d)} aria-pressed={on} aria-label={showDate(d, { weekday: "long", day: "numeric", month: "long" })} style={{
               minWidth: 0, minHeight: 38, borderRadius: 9, cursor: d === mainDate ? "default" : "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 800,
-              background: on ? TEAL_TEXT : WHITE, color: on ? WHITE : INK, border: `1.5px solid ${on ? TEAL : LINE}`,
+              background: on ? TEAL_TEXT : "#edf6f6", color: on ? WHITE : INK, border: `1.5px solid ${on ? TEAL : LINE}`,
             }}>{i + 1}</button>
           );
         })}
@@ -2492,7 +2501,7 @@ function RosterBrowser({ roster, showAttendance = false }) {
             : late != null && late > 0 ? { label: `In ${fmtClock(a.login_at)} · ${late}m late`, color: "#b45309" }
             : { label: `In ${fmtClock(a.login_at)}`, color: TEAL_TEXT };
           return (
-            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "9px 12px", marginBottom: 7 }}>
+            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "9px 12px", marginBottom: 7 }}>
               <Avatar name={r.staff_name} role={r.staff_role} size={32} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
@@ -2591,7 +2600,7 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
       <div style={{ fontSize: 13.5, fontWeight: 700, color: INK, marginBottom: 8 }}>{showDate(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div>
       {dayRoster.length === 0 && <div style={{ fontSize: 12.5, color: FAINT, padding: "2px 2px 8px" }}>No one on duty on this date yet.</div>}
       {dayRoster.map((r) => (
-        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: WHITE, border: `1px solid ${LINE}`, borderRadius: 12, padding: "8px 10px 8px 12px", marginBottom: 7 }}>
+        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 12, padding: "8px 10px 8px 12px", marginBottom: 7 }}>
           <Avatar name={r.staff_name} role={r.staff_role} size={30} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, fontSize: 13 }}>{r.staff_name}</div>
@@ -2600,7 +2609,7 @@ function ManageRoster({ rosterCol, staffCol, currentUser, onClose }) {
           <TapButton onClick={() => removeOne(r.id)} aria-label={`Remove ${r.staff_name}`} style={{ background: `${RED}12`, color: RED_TEXT, border: "none", borderRadius: 9, padding: 6, cursor: "pointer", display: "flex" }}><X size={15} /></TapButton>
         </div>
       ))}
-      <div style={{ marginTop: 6, padding: 12, background: "#F7F9FA", borderRadius: 12, border: `1px solid ${LINE}` }}>
+      <div style={{ marginTop: 6, padding: 12, background: "#ebf4f4", borderRadius: 12, border: `1px solid ${LINE}` }}>
         <div style={{ fontSize: 12.5, fontWeight: 700, color: INK, marginBottom: 8 }}>Add a shift for {dateLabel}</div>
         <select value={addStaff} onChange={(e) => setAddStaff(e.target.value)} style={{ ...inputStyle, marginBottom: 8 }}>
           <option value="">Select staff{"…"}</option>
@@ -2670,7 +2679,7 @@ function RestockHistorySheet({ restocks, col, onClose }) {
         <EmptyState col={col} icon={<History size={36} />} text="No restocks recorded yet" />
       ) : (
         restocks.map((r) => (
-          <div key={r.id} style={{ padding: "10px 0", borderTop: `1px solid #F1F4F6` }}>
+          <div key={r.id} style={{ padding: "10px 0", borderTop: `1px solid #ebf4f4` }}>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <div style={{ fontWeight: 700, fontSize: 13.5 }}>{r.item_name}</div>
               <div style={{ fontSize: 11.5, color: FAINT }}>{fmtDate(r.date)}</div>
@@ -2762,6 +2771,7 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
       flex: 1, padding: "9px 0", fontWeight: 700, fontSize: 13.5, border: "none", cursor: "pointer",
       borderRadius: 10, transition: "all 0.15s",
       background: tab === id ? RED : "transparent",
+      boxShadow: tab === id ? SHADOW_CHIP : "none",
       color: tab === id ? WHITE : MUTE,
     }}>
       {label} <span style={{ fontSize: 11, fontWeight: 600, opacity: 0.75 }}>({count})</span>
@@ -2775,13 +2785,13 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
     <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Stock" subtitle={inventoryCol.loaded ? `${inventory.length} items tracked` : "Loading..."} />
       <div style={{ marginTop: 12 }}>
-        <div style={{ display: "flex", background: LINE, borderRadius: 12, padding: 3, gap: 2, marginBottom: 8 }}>
+        <div style={{ display: "flex", background: SURFACE, boxShadow: SHADOW_TRACK, borderRadius: 14, padding: 5, gap: 6, marginBottom: 12 }}>
           <TabBtn id="pharmacy" label="Pharmacy" count={pharmacyCount} />
           <TabBtn id="consumables" label="Consumables" count={consumablesCount} />
         </div>
         <div style={{ display: "flex", gap: 8, marginBottom: 4, alignItems: "center" }}>
           <div style={{ flex: 1 }}><SearchBar value={query} onChange={setQuery} placeholder={`Search ${tab === "pharmacy" ? "pharmacy" : "consumables"}...`} /></div>
-          <button onClick={() => setShowRestockHistory(true)} aria-label="Restock history" title="Restock history" style={{ background: "#F2F3F4", color: MUTE, border: "none", borderRadius: 12, padding: "11px 14px", fontWeight: 700, fontSize: 13.5, cursor: "pointer", flexShrink: 0 }}><PackagePlus size={15} /></button>
+          <button onClick={() => setShowRestockHistory(true)} className="neu-press" aria-label="Restock history" title="Restock history" style={{ background: SURFACE, boxShadow: SHADOW_CHIP, color: MUTE, border: "none", borderRadius: 12, padding: "11px 14px", fontWeight: 700, fontSize: 13.5, cursor: "pointer", flexShrink: 0 }}><PackagePlus size={15} /></button>
         </div>
 
         {expiring.length > 0 && (
@@ -2815,7 +2825,7 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
             const expired = exp !== null && exp < 0;
             const expiringSoon = exp !== null && exp >= 0 && exp <= EXPIRY_WARNING_DAYS;
             return (
-              <Card key={item.id} style={{ marginBottom: 10, cursor: "pointer" }} onClickCapture={() => openEdit(item)}>
+              <Card key={item.id} flat style={{ marginBottom: 10, cursor: "pointer" }} onClickCapture={() => openEdit(item)}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                   <div>
                     <div style={{ fontWeight: 700, fontSize: 14.5 }}>{item.name}</div>
@@ -2852,7 +2862,7 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
             <Field label="Cost price (₦)" style={{ flex: 1 }}><Input type="number" value={form.costPrice} onChange={(e) => setForm({ ...form, costPrice: e.target.value })} placeholder="0" /></Field>
             <Field label="Selling price (₦)" style={{ flex: 1 }}><Input type="number" value={form.sellingPrice} onChange={(e) => setForm({ ...form, sellingPrice: e.target.value })} placeholder="0" /></Field>
           </div>
-          <div style={{ marginBottom: 12, padding: "8px 12px", background: "#F7F9FA", borderRadius: 12, border: `1px solid ${LINE}` }}>
+          <div style={{ marginBottom: 12, padding: "8px 12px", background: "#ebf4f4", borderRadius: 12, border: `1px solid ${LINE}` }}>
             <div style={{ fontSize: 11.5, fontWeight: 700, color: TEAL_TEXT, letterSpacing: 0.4 }}>ONLINE PHARMACY</div>
             <div style={{ fontSize: 11.5, color: FAINT, marginBottom: 2 }}>Controls the Clinigram Telemedicine app</div>
             <ToggleRow label="Sell online" sub="Show this item in the telemedicine pharmacy" on={!!form.sellableOnline} onChange={(v) => setForm({ ...form, sellableOnline: v })} />
@@ -2920,7 +2930,7 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
           <EmptyState col={reconciliationsCol} icon={<Banknote size={36} />} text="No reconciliations logged yet" />
         ) : (
           reconciliationsCol.data.map((r) => (
-            <div key={r.id} style={{ padding: "10px 0", borderTop: `1px solid #F1F4F6` }}>
+            <div key={r.id} style={{ padding: "10px 0", borderTop: `1px solid #ebf4f4` }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div style={{ fontWeight: 700, fontSize: 13.5 }}>{fmtDate(r.date)}</div>
                 <div style={{ fontWeight: 700, fontSize: 13.5, color: Number(r.difference) === 0 ? TEAL_TEXT : RED_TEXT }}>{Number(r.difference) > 0 ? "+" : ""}{fmtNaira(r.difference)}</div>
@@ -3042,14 +3052,14 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
       </div>
 
       {canLog && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-        <button onClick={() => openAdd("revenue")} style={{ flex: 1, background: "#EAF8F8", color: TEAL_TEXT, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
-        <button onClick={() => openAdd("expense")} style={{ flex: 1, background: "#FDEAEA", color: RED_TEXT, border: "none", borderRadius: 12, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
+        <button className="neu-press" onClick={() => openAdd("revenue")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: TEAL_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
+        <button className="neu-press" onClick={() => openAdd("expense")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: RED_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
       </div>}
-      {canLog && <button onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 12, background: "#F2F3F4", color: INK, border: "none", borderRadius: 12, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>}
+      {canLog && <button className="neu-press" onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 14, background: SURFACE, boxShadow: SHADOW_SOFT, color: INK, border: "none", borderRadius: 999, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>}
 
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         {["all", "revenue", "expense"].map((f) => (
-          <button key={f} onClick={() => setFilter(f)} style={{ border: "none", borderRadius: 20, padding: "6px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", background: filter === f ? RED : "#F2F3F4", color: filter === f ? WHITE : MUTE }}>{f === "all" ? "All" : f === "revenue" ? "Revenue" : "Expenses"}</button>
+          <button key={f} onClick={() => setFilter(f)} style={{ border: "none", borderRadius: 20, padding: "6px 14px", fontSize: 12.5, fontWeight: 700, cursor: "pointer", boxShadow: SHADOW_CHIP, background: filter === f ? RED : SURFACE, color: filter === f ? WHITE : MUTE }}>{f === "all" ? "All" : f === "revenue" ? "Revenue" : "Expenses"}</button>
         ))}
       </div>
 
@@ -3057,7 +3067,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
         <EmptyState col={transactionsCol} icon={<Wallet size={40} />} text="No transactions yet" sub="Log your first revenue or expense" />
       ) : (
         shown.map((t) => (
-          <Card key={t.id} style={{ marginBottom: 9, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <Card key={t.id} flat style={{ marginBottom: 9, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
             <div style={{ display: "flex", gap: 10, alignItems: "center", flex: 1, minWidth: 0 }}>
               <div style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 9, background: t.type === "revenue" ? "#EAF8F8" : "#FDEAEA", color: t.type === "revenue" ? TEAL_TEXT : RED_TEXT, display: "flex", alignItems: "center", justifyContent: "center" }}>{catIcon(t.category)}</div>
               <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
@@ -3107,7 +3117,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
                   {matchedPatients.length > 0 && (
                     <div style={{ marginTop: 6, border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden" }}>
                       {matchedPatients.map((p) => (
-                        <button key={p.id} onClick={() => { setLinkedPatient(p); setPatientQuery(""); }} style={{ width: "100%", textAlign: "left", padding: "9px 12px", background: WHITE, border: "none", borderBottom: `1px solid ${LINE}`, cursor: "pointer", fontSize: 13 }}><b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span></button>
+                        <button key={p.id} onClick={() => { setLinkedPatient(p); setPatientQuery(""); }} style={{ width: "100%", textAlign: "left", padding: "9px 12px", background: "#edf6f6", border: "none", borderBottom: `1px solid ${LINE}`, cursor: "pointer", fontSize: 13 }}><b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span></button>
                       ))}
                     </div>
                   )}
@@ -3283,12 +3293,12 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED_TEXT, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{name.trim().charAt(0).toUpperCase()}</div>
   );
   const row = (key, onClick, icon, title, sub, style) => (
-    <Card key={key} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, ...style }} onClickCapture={onClick}>
+    <Card key={key} flat style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, ...style }} onClickCapture={onClick}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", minWidth: 0 }}>
         {icon}
         <div style={{ minWidth: 0 }}><div style={{ fontWeight: 700, fontSize: 14 }}>{title}</div><div style={{ fontSize: 12, color: FAINT }}>{sub}</div></div>
       </div>
-      <ChevronRight size={17} color="#D9DEE1" />
+      <ChevronRight size={17} color="#d3e4e4" />
     </Card>
   );
   const count = (n) => `${n} member${n === 1 ? "" : "s"}`;
@@ -3311,7 +3321,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       </div>
       <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
         {[["patients", "All folders"], ["families", "Family folders"]].map(([id, label]) => (
-          <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
+          <button key={id} onClick={() => { haptic(); setView(id); }} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : SURFACE, boxShadow: view === id ? SHADOW_TRACK : SHADOW_CHIP, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}</button>
         ))}
       </div>
       <div style={{ marginTop: 12 }}>
@@ -3353,7 +3363,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
                 <Field label="Add a patient who already has a folder" style={{ marginTop: 10 }}>
                   <Input value={pickQuery} onChange={(e) => setPickQuery(e.target.value)} placeholder="Search by name or hospital number" />
                   {pickMatches.map((p) => (
-                    <button key={p.id} disabled={busy} onClick={() => setMembership(p.id, family.id)} style={{ width: "100%", textAlign: "left", padding: "10px 12px", background: WHITE, border: `1px solid ${LINE}`, borderRadius: 10, marginTop: 6, cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>
+                    <button key={p.id} disabled={busy} onClick={() => setMembership(p.id, family.id)} style={{ width: "100%", textAlign: "left", padding: "10px 12px", background: "#edf6f6", border: `1px solid ${LINE}`, borderRadius: 10, marginTop: 6, cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>
                       <b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span>
                     </button>
                   ))}
@@ -3465,7 +3475,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
     <Sheet title="Open a visit" onClose={onClose}>
       <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
         {MODES.map((m) => (
-          <button key={m.id} onClick={() => { setMode(m.id); setError(""); }} style={{ flex: 1, padding: "8px 0", borderRadius: 10, border: `1.5px solid ${mode === m.id ? RED : LINE}`, background: mode === m.id ? "#FDEAEA" : WHITE, color: mode === m.id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer" }}>{m.label}</button>
+          <button key={m.id} onClick={() => { setMode(m.id); setError(""); }} style={{ flex: 1, padding: "8px 0", borderRadius: 10, border: `1.5px solid ${mode === m.id ? RED : LINE}`, background: mode === m.id ? "#FDEAEA" : "#edf6f6", color: mode === m.id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer" }}>{m.label}</button>
         ))}
       </div>
 
@@ -3483,7 +3493,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
               {matchedPatients.length > 0 && (
                 <div style={{ marginTop: 6, border: `1px solid ${LINE}`, borderRadius: 10, overflow: "hidden" }}>
                   {matchedPatients.map((p) => (
-                    <button key={p.id} onClick={() => { setPatient(p); setPatientQuery(""); }} style={{ width: "100%", textAlign: "left", padding: "9px 12px", background: WHITE, border: "none", borderBottom: `1px solid ${LINE}`, cursor: "pointer", fontSize: 13 }}>
+                    <button key={p.id} onClick={() => { setPatient(p); setPatientQuery(""); }} style={{ width: "100%", textAlign: "left", padding: "9px 12px", background: "#edf6f6", border: "none", borderBottom: `1px solid ${LINE}`, cursor: "pointer", fontSize: 13 }}>
                       <b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span>
                     </button>
                   ))}
@@ -3688,7 +3698,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
       {visit.items.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           {visit.items.map((it) => (
-            <div key={it.id} style={{ padding: "7px 0", borderTop: `1px solid #F1F4F6` }}>
+            <div key={it.id} style={{ padding: "7px 0", borderTop: `1px solid #ebf4f4` }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div style={{ fontSize: 13 }}>{it.description} <span style={{ color: FAINT }}>×{it.quantity}</span></div>
                 <div style={{ fontSize: 13 }}>{fmtNaira(it.total_price)}</div>
@@ -3704,7 +3714,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
         <Field label="Add to visit">
           <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
             {VISIT_ITEM_TYPES.map((t) => (
-              <button key={t.id} onClick={() => { setItemType(t.id); setRefId(""); }} style={{ flex: 1, border: "none", borderRadius: 8, padding: "7px 0", fontSize: 11.5, fontWeight: 700, cursor: "pointer", background: itemType === t.id ? TEAL_TEXT : "#F2F3F4", color: itemType === t.id ? WHITE : MUTE }}>{t.label}</button>
+              <button key={t.id} onClick={() => { setItemType(t.id); setRefId(""); }} style={{ flex: 1, border: "none", borderRadius: 8, padding: "7px 0", fontSize: 11.5, fontWeight: 700, cursor: "pointer", background: itemType === t.id ? TEAL_TEXT : "#ebf4f4", color: itemType === t.id ? WHITE : MUTE }}>{t.label}</button>
             ))}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -3746,7 +3756,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
       {visit.payments.length > 0 && (
         <Field label="Payment history">
           {visit.payments.map((p) => (
-            <div key={p.id} style={{ padding: "6px 0", borderTop: `1px solid #F1F4F6` }}>
+            <div key={p.id} style={{ padding: "6px 0", borderTop: `1px solid #ebf4f4` }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, color: MUTE }}>
                 <span>{fmtDate(p.date)} · {p.payment_method}</span><span style={{ fontWeight: 700, color: INK }}>{fmtNaira(p.amount)}</span>
               </div>
@@ -3796,7 +3806,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
         <GhostButton color={MUTE} onClick={() => setShowWriteOff(true)}><Eraser size={14} /> Write off ₦{Number(visit.outstanding_balance).toLocaleString()} balance</GhostButton>
       )}
       {!isOpen && showWriteOff && (
-        <div style={{ background: "#F9F9F9", border: `1px solid ${LINE}`, borderRadius: 12, padding: "12px 14px 10px" }}>
+        <div style={{ background: "#ebf4f4", border: `1px solid ${LINE}`, borderRadius: 12, padding: "12px 14px 10px" }}>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Write off outstanding balance</div>
           <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>This will clear the <strong>{fmtNaira(visit.outstanding_balance)}</strong> outstanding balance. It will no longer appear on the dashboard.</div>
           <Field label="Reason (optional)">
@@ -3816,7 +3826,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
         </GhostButton>
       )}
       {showLetterForm && (
-        <div style={{ background: "#F9F9F9", border: `1px solid ${LINE}`, borderRadius: 12, padding: "12px 14px 10px", marginTop: 4 }}>
+        <div style={{ background: "#ebf4f4", border: `1px solid ${LINE}`, borderRadius: 12, padding: "12px 14px 10px", marginTop: 4 }}>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>Medical / Referral Letter</div>
           <Field label="Date"><Input value={letterForm.date} onChange={(e) => setLetterForm({ ...letterForm, date: e.target.value })} placeholder="e.g. 02/07/2026" /></Field>
           <Field label="Body (one paragraph per line)"><TextArea value={letterForm.body} onChange={(e) => setLetterForm({ ...letterForm, body: e.target.value })} placeholder={"This is to certify that...\nThe above-named patient..."} style={{ minHeight: 100 }} /></Field>
@@ -3867,7 +3877,7 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
       {!q && (
         <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
           {VIEWS.map(([id, label, match]) => (
-            <button key={id} aria-pressed={view === id} onClick={() => setView(id)} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : WHITE, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}{id === "open" || id === "owing" ? ` (${visits.filter(match).length})` : ""}</button>
+            <button key={id} aria-pressed={view === id} onClick={() => setView(id)} style={{ flex: 1, padding: "9px 0", borderRadius: 999, border: `1.5px solid ${view === id ? RED : LINE}`, background: view === id ? "#FDEAEA" : SURFACE, boxShadow: view === id ? SHADOW_TRACK : SHADOW_CHIP, color: view === id ? RED_TEXT : MUTE, fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>{label}{id === "open" || id === "owing" ? ` (${visits.filter(match).length})` : ""}</button>
           ))}
         </div>
       )}
@@ -3876,13 +3886,13 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
           <EmptyState col={visitsCol} icon={<Stethoscope size={40} />} text={q ? "No matching visit" : view === "all" ? "No visits yet" : "Nothing here"} sub={q ? "Check the spelling or try the hospital number" : view === "all" ? "Tap + Open visit to start one" : "Choose All to see every visit"} />
         ) : (
           shown.map((v) => (
-            <Card key={v.id} style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => setActiveVisitId(v.id)}>
+            <Card key={v.id} flat style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => setActiveVisitId(v.id)}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{v.patient_name} <span style={{ fontSize: 11, fontWeight: 700, color: v.status === "open" ? TEAL_TEXT : FAINT, marginLeft: 4 }}>{v.status === "open" ? "OPEN" : "CLOSED"}</span></div>
                 <div style={{ fontSize: 12, color: FAINT }}>{v.hospital_number ? `HN ${v.hospital_number} · ` : "Walk-in · "}{fmtNaira(v.total_amount)}{Number(v.outstanding_balance) > 0 ? ` · ${fmtNaira(v.outstanding_balance)} owed` : ""}</div>
                 <div style={{ fontSize: 11.5, color: v.status === "open" && dayOf(v.opened_at) !== today ? RED_TEXT : FAINT }}>Opened {dayOf(v.opened_at) === today ? "today" : fmtDate(v.opened_at)}</div>
               </div>
-              <ChevronRight size={17} color="#D9DEE1" />
+              <ChevronRight size={17} color="#d3e4e4" />
             </Card>
           ))
         )}
@@ -4303,7 +4313,7 @@ function Report({ currentUser, ready }) {
       <TopBar title="Report" subtitle={summary.label} />
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         {["week", "month", "quarter", "year"].map((p) => (
-          <button key={p} onClick={() => { setPeriodType(p); setOffset(0); }} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", background: periodType === p ? RED : "#F2F3F4", color: periodType === p ? WHITE : MUTE, textTransform: "capitalize" }}>{p}ly</button>
+          <button key={p} onClick={() => { setPeriodType(p); setOffset(0); }} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", boxShadow: SHADOW_CHIP, background: periodType === p ? RED : SURFACE, color: periodType === p ? WHITE : MUTE, textTransform: "capitalize" }}>{p}ly</button>
         ))}
       </div>
       <div style={{ marginBottom: 14 }}>
@@ -4380,7 +4390,7 @@ function ExecutiveReports({ ready, transactions }) {
       <TopBar title="Executive Reports" subtitle={summary.label} />
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         {["week", "month", "quarter", "year"].map((p) => (
-          <button key={p} onClick={() => { setPeriodType(p); setOffset(0); }} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", background: periodType === p ? RED : "#F2F3F4", color: periodType === p ? WHITE : MUTE, textTransform: "capitalize" }}>{p}ly</button>
+          <button key={p} onClick={() => { setPeriodType(p); setOffset(0); }} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", boxShadow: SHADOW_CHIP, background: periodType === p ? RED : SURFACE, color: periodType === p ? WHITE : MUTE, textTransform: "capitalize" }}>{p}ly</button>
         ))}
       </div>
       <div style={{ marginBottom: 14 }}>
@@ -4427,7 +4437,7 @@ export default function App() {
 
   // Native-app feel hooks
   useEdgeSwipeGuard();
-  useThemeColor("#f2f4f8");
+  useThemeColor("#e2eeee");
   const [currentUser, setCurrentUser] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
 
@@ -4554,7 +4564,7 @@ export default function App() {
     return (
       <Shell>
         {signedOutNotice && (
-          <div role="alert" onClick={() => setSignedOutNotice("")} style={{ position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + 10px)", left: 16, right: 16, maxWidth: 420, margin: "0 auto", zIndex: 1000, background: WHITE, color: INK, borderRadius: 12, padding: "11px 14px", fontSize: 13, fontWeight: 600, textAlign: "center", boxShadow: "0 8px 24px rgba(0,0,0,0.25)" }}>{signedOutNotice}</div>
+          <div role="alert" onClick={() => setSignedOutNotice("")} style={{ position: "fixed", top: "calc(env(safe-area-inset-top, 0px) + 10px)", left: 16, right: 16, maxWidth: 420, margin: "0 auto", zIndex: 1000, background: "#edf6f6", color: INK, borderRadius: 12, padding: "11px 14px", fontSize: 13, fontWeight: 600, textAlign: "center", boxShadow: "0 8px 24px rgba(0,0,0,0.25)" }}>{signedOutNotice}</div>
         )}
         <AuthGate onLogin={handleLogin} />
       </Shell>

@@ -61,7 +61,7 @@ export default function InstallBanner() {
         onClick={() => setShowIOSSteps(false)}
       >
         <div
-          style={{ background: '#f2f4f8', borderRadius: '20px 20px 0 0', padding: '24px 20px calc(32px + env(safe-area-inset-bottom, 0px))', width: '100%', boxShadow: '0 -8px 32px rgba(26,26,46,0.18)' }}
+          style={{ background: '#e2eeee', borderRadius: '20px 20px 0 0', padding: '24px 20px calc(32px + env(safe-area-inset-bottom, 0px))', width: '100%', boxShadow: '0 -8px 32px rgba(26,26,46,0.18)' }}
           onClick={e => e.stopPropagation()}
         >
           <div style={{ fontWeight: 800, fontSize: 17, color: '#1a1a2e', marginBottom: 14 }}>Add to Home Screen</div>
