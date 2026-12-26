@@ -3957,7 +3957,90 @@ const INVESTIGATION_PRESETS = {
   "Finding": ["MP microscopy", "Serum PT (Pregnancy Test)", "Widal Test", "VDRL", "HIV Screening", "Hepatitis B Ag", "Other"],
   "Table": ["FBC (Full Blood Count)", "Lipid Profile", "Liver Function Test", "Kidney Function Test", "Random Blood Sugar", "Fasting Blood Sugar", "Other"],
   "M/C/S": ["M/C/S"],
+  "Table + Text": ["FBC (Full Blood Count)", "Lipid Profile", "Liver Function Test", "Kidney Function Test", "Widal Test", "MP microscopy", "Other"],
 };
+
+const MAX_REPORT_COLUMNS = 5;
+let reportSectionId = 0;
+const newReportTable = () => ({ id: ++reportSectionId, type: "table", columns: ["Parameter", "Unit", "Result", "Ref Range"], rows: [["", "", "", ""]] });
+const newReportText = () => ({ id: ++reportSectionId, type: "text", text: "" });
+const hasTypedContent = (s) => (s.type === "text" ? s.text.trim() !== "" : s.rows.some((r) => r.some((c) => c.trim())));
+
+// The "Table + Text" report: the user's own tables and text boxes, printed in this order.
+function ReportSections({ sections, setSections }) {
+  const patch = (id, change) => setSections((prev) => prev.map((s) => (s.id === id ? { ...s, ...change(s) } : s)));
+  const removeSection = (s) => {
+    if (hasTypedContent(s) && !window.confirm("Remove this section and what you typed in it?")) return;
+    setSections((prev) => prev.filter((x) => x.id !== s.id));
+  };
+  const addColumn = (s) => patch(s.id, (t) => ({ columns: [...t.columns, ""], rows: t.rows.map((r) => [...r, ""]) }));
+  const removeColumn = (s, col) => {
+    if (s.rows.some((r) => r[col].trim()) && !window.confirm("Remove this column and what you typed in it?")) return;
+    patch(s.id, (t) => ({ columns: t.columns.filter((_, i) => i !== col), rows: t.rows.map((r) => r.filter((_, i) => i !== col)) }));
+  };
+
+  const iconButton = { background: "none", border: "none", color: RED_TEXT, cursor: "pointer", padding: 4 };
+  const linkButton = { background: "none", border: "none", color: TEAL_TEXT, fontSize: 12.5, fontWeight: 700, cursor: "pointer", padding: "4px 0" };
+  const dashedButton = { flex: 1, background: "none", border: `1.5px dashed ${LINE}`, borderRadius: 10, padding: "9px 14px", fontSize: 12.5, fontWeight: 700, color: MUTE, cursor: "pointer" };
+  const cell = { padding: "8px 6px", fontSize: 13, borderRadius: 10, minWidth: 0 };
+  const pairGrid = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 6 };
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {sections.map((s, n) => {
+        const label = `${s.type === "table" ? "Table" : "Text"} ${sections.slice(0, n + 1).filter((x) => x.type === s.type).length}`;
+        return (
+          <div key={s.id} style={{ background: SURFACE, borderRadius: 14, padding: "10px 12px", marginBottom: 10, boxShadow: SHADOW_SOFT }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: MUTE, textTransform: "uppercase" }}>{label}</span>
+              <button type="button" onClick={() => removeSection(s)} style={{ ...linkButton, color: RED_TEXT }}>Remove</button>
+            </div>
+            {s.type === "text" ? (
+              <TextArea aria-label={label} value={s.text} onChange={(e) => patch(s.id, () => ({ text: e.target.value }))} placeholder="Type a comment or explanation" />
+            ) : (
+              <>
+                <div style={{ fontSize: 10.5, color: FAINT, marginBottom: 4 }}>Column headings (tap to rename)</div>
+                <div style={{ ...pairGrid, marginBottom: 10 }}>
+                  {s.columns.map((c, col) => (
+                    <div key={col} style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+                      <Input aria-label={`${label} heading ${col + 1}`} value={c} onChange={(e) => patch(s.id, (t) => ({ columns: t.columns.map((x, i) => (i === col ? e.target.value : x)) }))} placeholder="Heading" style={{ ...cell, fontWeight: 700 }} />
+                      {s.columns.length > 1 && <button type="button" onClick={() => removeColumn(s, col)} aria-label={`Remove column ${c || col + 1}`} style={iconButton}><X size={12} /></button>}
+                    </div>
+                  ))}
+                </div>
+                {/* Each row is stacked two to a line, so five columns still fit a phone without scrolling sideways. */}
+                {s.rows.map((r, row) => (
+                  <div key={row} style={{ borderTop: `1px solid ${LINE}`, paddingTop: 6, marginBottom: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: FAINT }}>Row {row + 1}</span>
+                      <button type="button" onClick={() => patch(s.id, (t) => ({ rows: t.rows.filter((_, i) => i !== row) }))} aria-label="Remove row" style={iconButton}><X size={14} /></button>
+                    </div>
+                    <div style={pairGrid}>
+                      {r.map((v, col) => (
+                        <label key={col} style={{ minWidth: 0, fontSize: 10.5, color: MUTE, gridColumn: col === 0 ? "1 / -1" : "auto" }}>
+                          {s.columns[col] || `Column ${col + 1}`}
+                          <Input aria-label={`${label} row ${row + 1} ${s.columns[col] || `column ${col + 1}`}`} value={v} onChange={(e) => patch(s.id, (t) => ({ rows: t.rows.map((x, i) => (i === row ? x.map((y, j) => (j === col ? e.target.value : y)) : x)) }))} style={cell} />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <button type="button" onClick={() => patch(s.id, (t) => ({ rows: [...t.rows, t.columns.map(() => "")] }))} style={linkButton}>+ Row</button>
+                  {s.columns.length < MAX_REPORT_COLUMNS && <button type="button" onClick={() => addColumn(s)} style={linkButton}>+ Column</button>}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="button" onClick={() => setSections((prev) => [...prev, newReportTable()])} style={dashedButton}>+ Add table</button>
+        <button type="button" onClick={() => setSections((prev) => [...prev, newReportText()])} style={dashedButton}>+ Add text</button>
+      </div>
+    </div>
+  );
+}
 
 function emptyTableRow() {
   return { parameter: "", unit: "", result: "", range: "" };
@@ -3978,6 +4061,7 @@ function LabReportSheet({ onClose }) {
     { description: "RBC", result: "" },
     { description: "Others", result: "" },
   ]);
+  const [sections, setSections] = useState(() => [newReportTable(), newReportText()]);
   const [mcsSample, setMcsSample] = useState("URINE");
   const [urineColor, setUrineColor] = useState("");
   const [urineAppearance, setUrineAppearance] = useState("");
@@ -4020,6 +4104,7 @@ function LabReportSheet({ onClose }) {
     if (reportType === "M/C/S" && !urineCulture.trim()) { setError("Enter the culture result"); return; }
     if (reportType === "Finding" && !finding.trim()) { setError("Finding / result is required"); return; }
     if (reportType === "Table" && rows.every((r) => !r.result.trim())) { setError("Enter at least one result"); return; }
+    if (reportType === "Table + Text" && !sections.some(hasTypedContent)) { setError("Fill in a table or a text box"); return; }
     setError(""); setBusy(true);
     // Opened on the tap itself, or phones block it as a pop-up once the report has been built.
     const tab = window.open("", "_blank");
@@ -4034,6 +4119,8 @@ function LabReportSheet({ onClose }) {
 
       if (reportType === "Finding") {
         body = { reportType: "finding", investigation: resolvedInvestigation, sample, finding, patient: patientPayload, meta: metaPayload };
+      } else if (reportType === "Table + Text") {
+        body = { reportType: "sections", investigation: resolvedInvestigation, sample, sections, patient: patientPayload, meta: metaPayload };
       } else if (reportType === "M/C/S") {
         body = {
           reportType: "finding",
@@ -4081,7 +4168,7 @@ function LabReportSheet({ onClose }) {
     <Sheet title="Lab Report Generator" onClose={onClose}>
       {/* Report type tabs */}
       <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
-        {["Finding", "Table", "M/C/S"].map((t) => (
+        {["Finding", "Table", "M/C/S", "Table + Text"].map((t) => (
           <button key={t} onClick={() => handleTypeChange(t)} style={{ flex: 1, border: "none", borderRadius: 10, padding: "9px 4px", fontSize: 12, fontWeight: 700, cursor: "pointer", background: reportType === t ? RED : SURFACE, color: reportType === t ? WHITE : MUTE, boxShadow: reportType === t ? SHADOW_CTA : SHADOW_SOFT }}>
             {t}
           </button>
@@ -4128,7 +4215,7 @@ function LabReportSheet({ onClose }) {
       </div>
 
       {/* Dates */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8, marginBottom: 12 }}>
         <Field label="Reg Date"><Input type="date" value={meta.regDate} onChange={(e) => setMeta((m) => ({ ...m, regDate: e.target.value }))} /></Field>
         <Field label="Report Date"><Input type="date" value={meta.reportDate} onChange={(e) => setMeta((m) => ({ ...m, reportDate: e.target.value }))} /></Field>
       </div>
@@ -4195,6 +4282,8 @@ function LabReportSheet({ onClose }) {
           ))}
         </div>
       )}
+
+      {reportType === "Table + Text" && <ReportSections sections={sections} setSections={setSections} />}
 
       <ErrorBanner message={error} />
       <PrimaryButton onClick={generate} disabled={busy}>
