@@ -26,6 +26,7 @@ import BrandLoader from "./components/BrandLoader";
 import { useSheetSwipe } from "./lib/sheetSwipe";
 import { useModalGuard } from "./utils/useModalGuard";
 import { can } from "./utils/roles";
+import { useFolders, usePatientMatches, useRead, patientsChanged } from "./lib/patients";
 import { MoneyHead, MoneyBreakdown } from "./components/Money.jsx";
 import { ClinicalSection, AllergyNotice, PatientClinicalHistory, WaitingRoom, useWaitingRoom, canViewClinical, WaitingConsult } from "./components/Clinical.jsx";
 import VisitItemActions from "./components/VisitItemActions.jsx";
@@ -662,7 +663,11 @@ const NAV_ITEMS = [
   { id: "report", icon: FileBarChart, label: "Report" },
 ];
 // Admins and Super Admins have Executive Reports where other staff have Report.
-const navItemsFor = (role) => (isAdminTier(role) ? NAV_ITEMS.map((it) => (it.id === "report" ? { ...it, label: "Reports", fullLabel: "Executive Reports" } : it)) : NAV_ITEMS);
+// HR has no access to patient records, so no Visits or Patients screens.
+const PATIENT_TABS = new Set(["visits", "patients"]);
+const navItemsFor = (role) => (isAdminTier(role)
+  ? NAV_ITEMS.map((it) => (it.id === "report" ? { ...it, label: "Reports", fullLabel: "Executive Reports" } : it))
+  : NAV_ITEMS.filter((it) => !PATIENT_TABS.has(it.id) || can({ role }, "patients.read")));
 
 /* ----------------------------- Bottom Nav (mobile) ----------------------------- */
 
@@ -2050,7 +2055,7 @@ function greetingName(name) {
 }
 const canWriteMedicalDocs = (user) => user.role === "Doctor" || user.role === "Super Admin";
 
-function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transactionsCol, staffCol, rosterCol, locations = [], summary, setTab, onSettings, currentUser, onMutate, showWaitingButton, waitingCount }) {
+function Dashboard({ servicesCol, transactionsCol, staffCol, rosterCol, summary, setTab, onSettings, currentUser, showWaitingButton, waitingCount }) {
   const isAdmin = isAdminTier(currentUser.role);
   const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
   const [showLabReport, setShowLabReport] = useState(false);
@@ -2064,8 +2069,6 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
   const todayExpense = todayTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
   const lowStock = summary?.lowStockItems || [];
   const expiring = summary?.expiringItems || [];
-  const outstandingVisits = (visitsCol?.data || []).filter((v) => Number(v.outstanding_balance) > 0).sort((a, b) => Number(b.outstanding_balance) - Number(a.outstanding_balance));
-  const [activeVisitId, setActiveVisitId] = useState(null);
 
   return (
     <div style={{ padding: "0 16px calc(128px + env(safe-area-inset-bottom, 0px))" }}>
@@ -2112,24 +2115,11 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
       </div>
 
       <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
-
-      {activeVisitId && (
-        <VisitDetailSheet
-          visitId={activeVisitId}
-          inventory={inventoryCol.data}
-          services={servicesCol.data}
-          patients={patientsCol.data}
-          onClose={() => { setActiveVisitId(null); visitsCol.refresh(); }}
-          onMutate={() => { visitsCol.refresh(); inventoryCol.refresh(); onMutate(); }}
-          currentUser={currentUser}
-        />
-      )}
-
     </div>
   );
 }
 
-function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, patientsCol, currentUser, onMutate }) {
+function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, currentUser, onMutate }) {
   const [open, setOpen] = useState(null); // { id, start }
   const close = () => { setOpen(null); visitsCol.refresh(); waiting.reload(); };
   return (
@@ -2152,7 +2142,6 @@ function WaitingScreen({ waiting, inventoryCol, servicesCol, visitsCol, patients
           visitId={open.id}
           inventory={inventoryCol.data}
           services={servicesCol.data}
-          patients={patientsCol.data}
           onClose={close}
           onMutate={() => { visitsCol.refresh(); inventoryCol.refresh(); waiting.reload(); onMutate(); }}
           currentUser={currentUser}
@@ -2913,7 +2902,7 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
 
 /* ----------------------------- Finance ----------------------------- */
 
-function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol, summary, currentUser }) {
+function Finance({ transactionsCol, servicesCol, reconciliationsCol, summary, currentUser }) {
   const isAdmin = isAdminTier(currentUser.role);
   const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
   const { data: transactions, create, remove } = transactionsCol;
@@ -2929,9 +2918,7 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
   const sorted = [...transactions].sort((a, b) => new Date(b.date) - new Date(a.date));
   const filtered = filter === "all" ? sorted : sorted.filter((t) => t.type === filter);
 
-  const matchedPatients = patientQuery
-    ? patientsCol.data.filter((p) => p.name.toLowerCase().includes(patientQuery.toLowerCase()) || p.hospital_number.toLowerCase().includes(patientQuery.toLowerCase())).slice(0, 5)
-    : [];
+  const { matches: matchedPatients } = usePatientMatches(patientQuery);
 
   const openAdd = (type) => {
     setForm({ type, category: type === "revenue" ? "Consultation" : "Salaries", amount: "", date: todayISO(), note: "", paymentMethod: "cash" });
@@ -3085,22 +3072,14 @@ const BLANK_PATIENT = { allergies: "", name: "", hospitalNumber: "", phone: "", 
 const BLANK_FAMILY = { name: "", familyNumber: "", phone: "", note: "" };
 
 // The family's number plus the next unused -01, -02...
-function nextMemberNumber(family, patients) {
-  const taken = new Set(patients.map((p) => String(p.hospital_number).trim().toLowerCase()));
-  for (let n = 1; ; n++) {
-    const candidate = `${family.family_number}-${String(n).padStart(2, "0")}`;
-    if (!taken.has(candidate.toLowerCase())) return candidate;
-  }
-}
-
 const familyTitle = (name) => (/family\s*$/i.test(name) ? name : `${name} family`);
 
-function Patients({ patientsCol, familiesCol, currentUser }) {
-  const { data: patients, create, update, remove } = patientsCol;
+function Patients({ familiesCol, currentUser }) {
   const families = familiesCol.data;
   const [view, setView] = useState("patients"); // "patients" | "families"
   const [query, setQuery] = useState("");
   const [sheet, setSheet] = useState(null); // "add" or a patient id
+  const [member, setMember] = useState(null); // the folder being edited
   const [famSheet, setFamSheet] = useState(null); // "add" or a family id
   const [editingFamily, setEditingFamily] = useState(false);
   const [picking, setPicking] = useState(false); // choosing an existing folder to put in the family
@@ -3112,26 +3091,26 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const [famForm, setFamForm] = useState(BLANK_FAMILY);
   const [convertFrom, setConvertFrom] = useState(null); // the patient whose folder is being converted
 
-  const q = query.trim().toLowerCase();
-  const has = (v) => String(v || "").toLowerCase().includes(q);
-  const membersOf = (id) => patients.filter((p) => p.family_id === id)
-    .sort((x, y) => String(x.hospital_number).localeCompare(String(y.hospital_number), undefined, { numeric: true }));
+  const q = query.trim();
+  const folders = useFolders(query, view === "families" ? "families" : null);
   const familyById = new Map(families.map((f) => [f.id, f]));
-  const filtered = patients.filter((p) => has(p.name) || has(p.hospital_number));
-  const filteredFamilies = families.filter((f) => has(f.name) || has(f.family_number) || membersOf(f.id).some((p) => has(p.name) || has(p.hospital_number)));
-  // The main list shows each folder once: someone in a family is inside that family's folder.
-  const allFolders = [
-    ...filtered.filter((p) => !familyById.has(p.family_id)).map((p) => ({ patient: p, at: p.created_at })),
-    ...filteredFamilies.map((f) => ({ family: f, at: f.created_at })),
-  ].sort((x, y) => new Date(y.at) - new Date(x.at));
   const family = famSheet && famSheet !== "add" ? familyById.get(famSheet) : null;
-  const member = sheet && sheet !== "add" ? patients.find((p) => p.id === sheet) : null;
+  const membersRead = useRead(family ? `/api/patients?familyId=${encodeURIComponent(family.id)}` : null);
+  const members = family && membersRead.current && membersRead.data ? membersRead.data : [];
   // The family this patient sheet belongs to: the one being added to, or the member's own.
   const sheetFamily = sheet === "add" ? family : member?.family_id ? familyById.get(member.family_id) : null;
+  // After any change to folders, both lists are read again.
+  const changed = async () => { patientsChanged(); await familiesCol.refresh(); };
 
-  const openAdd = () => { setForm(BLANK_PATIENT); setError(""); setSheet("add"); };
-  const openAddMember = () => { setForm({ ...BLANK_PATIENT, hospitalNumber: nextMemberNumber(family, patients), phone: family.phone || "" }); setError(""); setSheet("add"); };
-  const openEdit = (p) => { setForm({ allergies: p.allergies || "", name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setError(""); setSheet(p.id); };
+  const openAdd = () => { setForm(BLANK_PATIENT); setMember(null); setError(""); setSheet("add"); };
+  const openAddMember = async () => {
+    setForm({ ...BLANK_PATIENT, phone: family.phone || "" }); setMember(null); setError(""); setSheet("add");
+    try {
+      const { number } = await api.get(`/api/families/${family.id}/next-number`);
+      setForm((f) => (f.hospitalNumber ? f : { ...f, hospitalNumber: number }));
+    } catch { /* left blank: the server numbers it */ }
+  };
+  const openEdit = (p) => { setForm({ allergies: p.allergies || "", name: p.name, hospitalNumber: p.hospital_number, phone: p.phone, note: p.note, gender: p.gender || "", age: p.age || "", relationship: p.relationship || "" }); setMember(p); setError(""); setSheet(p.id); };
   const openFamily = (id) => { setFamSheet(id); setEditingFamily(false); setPicking(false); setConfirmDelete(false); setError(""); };
   const openNewFamily = () => { setFamForm(BLANK_FAMILY); setConvertFrom(null); openFamily("add"); };
   const startEditFamily = () => { setFamForm({ name: family.name, familyNumber: family.family_number, phone: family.phone || "", note: family.note || "" }); setError(""); setEditingFamily(true); };
@@ -3154,14 +3133,15 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       // Sent only when it was actually changed, so roles that can't see it never blank it.
       if (allergies !== (member?.allergies || "")) details.allergies = allergies;
       if (sheet === "add") {
-        const r = await create(sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
-        if (r.hospitalNumber) showSaved(`Saved. Folder number: ${r.hospitalNumber}`);
+        const r = await api.post("/api/patients", sheetFamily ? { ...details, familyId: sheetFamily.id, relationship } : details);
+        showSaved(r.hospitalNumber ? `Saved. Folder number: ${r.hospitalNumber}` : undefined);
+        changed();
       } else {
-        const r = await update(sheet, details);
+        const r = await api.put(`/api/patients/${sheet}`, details);
         if (sheetFamily && relationship !== (member.relationship || "")) {
           await api.put(`/api/patients/${sheet}/family`, { familyId: sheetFamily.id, relationship });
-          await patientsCol.refresh();
         }
+        changed();
         // Confirm the edit was recorded in the audit trail, naming what changed.
         showSaved(r?.changed?.length ? `Saved & logged: changed ${r.changed.join(", ")}` : "Saved & logged to the audit trail");
       }
@@ -3170,20 +3150,13 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   };
   const removeIt = async (id) => {
     if (!window.confirm(`Remove ${member?.name || "this patient"}'s folder? This can't be undone.`)) return;
-    try { await remove(id); setSheet(null); } catch (e) { setError(e.message); }
+    try { await api.del(`/api/patients/${id}`); setSheet(null); changed(); } catch (e) { setError(e.message); }
   };
   const canWrite = can(currentUser, "patients.write");
   const canAllergies = can(currentUser, "allergies.edit");
   const canDelete = can(currentUser, "patients.delete");
   // Numbers that two unrelated folders share, so someone can sort them out.
-  const numberOwners = new Map();
-  for (const p of patients) {
-    const n = String(p.hospital_number || "").trim().toLowerCase();
-    if (!numberOwners.has(n)) numberOwners.set(n, new Set());
-    numberOwners.get(n).add(p.family_id || p.id);
-  }
-  const sharesNumber = (p) => (numberOwners.get(String(p.hospital_number || "").trim().toLowerCase())?.size || 0) > 1;
-  const [shownFolders, moreFolders] = useMore(allFolders, `${view}|${q}`);
+  const sharesNumber = (p) => !!p.shared_number;
 
   const saveFamilyDetails = async () => {
     if (!famForm.name.trim() || (famSheet !== "add" && !famForm.familyNumber.trim())) { setError(famSheet === "add" ? "Enter the family name." : "Family name and folder number are required."); return; }
@@ -3192,27 +3165,29 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     await attempt(async () => {
       if (famSheet === "add" && convertFrom) {
         const { familyId } = await api.post(`/api/patients/${convertFrom.id}/make-family`, famForm);
-        await Promise.all([familiesCol.refresh(), patientsCol.refresh()]);
+        await changed();
         setConvertFrom(null); setView("families"); openFamily(familyId);
         showSaved("Family folder created");
       } else if (famSheet === "add") {
         const r = await familiesCol.create(famForm);
         setFamSheet(r.id); // stay here, ready to add the members
+        patientsChanged();
         if (r.familyNumber) showSaved(`Saved. Folder number: ${r.familyNumber}`);
       } else {
         await familiesCol.update(famSheet, famForm);
+        patientsChanged();
         setEditingFamily(false);
       }
     });
   };
   const setMembership = (patientId, familyId) => attempt(async () => {
     await api.put(`/api/patients/${patientId}/family`, { familyId });
-    await patientsCol.refresh();
+    await changed();
     setPicking(false); setPickQuery(""); setSheet(null);
   });
   const deleteFamily = () => attempt(async () => {
     await familiesCol.remove(famSheet);
-    await patientsCol.refresh();
+    patientsChanged();
     setFamSheet(null);
   });
 
@@ -3224,10 +3199,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
     openFamily("add");
   };
 
-  const members = family ? membersOf(family.id) : [];
-  const pickMatches = picking && pickQuery.trim()
-    ? patients.filter((p) => !p.family_id && (p.name.toLowerCase().includes(pickQuery.trim().toLowerCase()) || String(p.hospital_number).toLowerCase().includes(pickQuery.trim().toLowerCase()))).slice(0, 8)
-    : [];
+  const { matches: pickMatches, searching: pickSearching } = usePatientMatches(picking ? pickQuery : "", { standalone: true, limit: 8 });
   const initial = (name) => (
     <div style={{ width: 36, height: 36, borderRadius: 18, background: "#FDEAEA", color: RED_TEXT, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{name.trim().charAt(0).toUpperCase()}</div>
   );
@@ -3243,15 +3215,15 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
   const count = (n) => `${n} member${n === 1 ? "" : "s"}`;
   const familyRow = (f) => {
     // While searching, name the members who matched so it's clear why this folder came up.
-    const matched = q ? membersOf(f.id).filter((p) => has(p.name) || has(p.hospital_number)).map((p) => p.name) : [];
+    const matched = f.matched || [];
     return row(f.id, () => openFamily(f.id),
       <div style={{ width: 36, height: 36, borderRadius: 12, background: `${TEAL}1a`, color: TEAL_TEXT, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Folder size={18} /></div>,
-      familyTitle(f.name), `No: ${f.family_number} · ${count(membersOf(f.id).length)}${matched.length ? ` · ${matched.join(", ")}` : ""}`);
+      familyTitle(f.name), `No: ${f.family_number} · ${count(f.member_count || 0)}${matched.length ? ` · ${matched.join(", ")}` : ""}`);
   };
 
   return (
     <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
-      <TopBar title="Patient Folders" subtitle={patientsCol.loaded ? `${patients.length} patients · ${families.length} family folder${families.length === 1 ? "" : "s"}` : "Loading..."}>
+      <TopBar title="Patient Folders" subtitle={folders.counts ? `${folders.counts.patients} patients · ${folders.counts.families} family folder${folders.counts.families === 1 ? "" : "s"}` : "Loading..."}>
         <SearchBar value={query} onChange={setQuery} placeholder="Search name or hospital number..." />
       </TopBar>
       {/* The top bar is hidden on computer screens, so they get their own copy of the search box. */}
@@ -3265,18 +3237,18 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
       </div>
       <div style={{ marginTop: 12 }}>
         {view === "patients" ? (
-          allFolders.length === 0 ? (
-            <EmptyState col={patientsCol} icon={<Users size={40} />} text={q ? "No matching patient" : "No patient folders yet"} sub={q ? "Check the spelling or try the hospital number" : "Tap + Add folder to register a patient"} />
+          folders.rows.length === 0 ? (
+            <EmptyState col={folders.col} icon={<Users size={40} />} text={q ? "No matching patient" : "No patient folders yet"} sub={q ? "Check the spelling or try the hospital number" : "Tap + Add folder to register a patient"} />
           ) : (
-            shownFolders.map(({ patient: p, family: f }) => f ? familyRow(f) : row(p.id, () => openEdit(p), initial(p.name), p.name,
+            folders.rows.map(({ patient: p, family: f }) => f ? familyRow(f) : row(p.id, () => openEdit(p), initial(p.name), p.name,
               <>HN: {p.hospital_number}{sharesNumber(p) && <b style={{ color: RED_TEXT }}> · number shared with another folder</b>}{p.allergies && <b style={{ color: RED_TEXT }}> · Allergies</b>}</>))
           )
-        ) : filteredFamilies.length === 0 ? (
-          <EmptyState col={familiesCol} icon={<Users size={40} />} text={q ? "No matching family" : "No family folders yet"} sub={q ? "Check the spelling or try the folder number" : "Tap + Add family to create one"} />
+        ) : folders.rows.length === 0 ? (
+          <EmptyState col={folders.col} icon={<Users size={40} />} text={q ? "No matching family" : "No family folders yet"} sub={q ? "Check the spelling or try the folder number" : "Tap + Add family to create one"} />
         ) : (
-          filteredFamilies.map(familyRow)
+          folders.rows.map(({ family: f }) => f && familyRow(f))
         )}
-        {view === "patients" && moreFolders}
+        {folders.more && <GhostButton color={MUTE} onClick={folders.more}>Show more ({folders.total - folders.rows.length} left)</GhostButton>}
       </div>
       {canWrite && (view === "patients" ? <FAB onClick={openAdd} label="Add folder" /> : <FAB onClick={openNewFamily} label="Add family" />)}
 
@@ -3295,7 +3267,9 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
           ) : family ? (
             <>
               <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>No: {family.family_number}{family.phone ? ` · ${family.phone}` : ""} · {count(members.length)}{family.note ? <div style={{ color: FAINT, marginTop: 2 }}>{family.note}</div> : null}</div>
-              {members.length === 0 && <div style={{ fontSize: 13, color: FAINT, marginBottom: 10 }}>No members yet. Each member you add gets their own folder inside this one.</div>}
+              {membersRead.error && <ErrorBanner message={membersRead.error} />}
+              {!membersRead.current && <SkeletonList count={1} />}
+              {membersRead.current && !membersRead.error && members.length === 0 && <div style={{ fontSize: 13, color: FAINT, marginBottom: 10 }}>No members yet. Each member you add gets their own folder inside this one.</div>}
               {members.map((p) => row(p.id, () => openEdit(p), initial(p.name), p.name, `${p.relationship ? `${p.relationship} · ` : ""}HN: ${p.hospital_number}`, { padding: 13 }))}
               <PrimaryButton onClick={openAddMember} color={RED}><Plus size={16} /> Add new member</PrimaryButton>
               {picking ? (
@@ -3306,7 +3280,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
                       <b>{p.name}</b> <span style={{ color: FAINT }}>HN {p.hospital_number}</span>
                     </button>
                   ))}
-                  {pickQuery.trim() && pickMatches.length === 0 && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 5 }}>No match among patients who aren't already in a family.</div>}
+                  {pickQuery.trim() && !pickSearching && pickMatches.length === 0 && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 5 }}>No match among patients who aren't already in a family.</div>}
                 </Field>
               ) : (
                 <GhostButton onClick={() => { setPicking(true); setPickQuery(""); }} color={TEAL}><Users size={14} /> Add existing patient</GhostButton>
@@ -3365,7 +3339,7 @@ function Patients({ patientsCol, familiesCol, currentUser }) {
 
 /* ----------------------------- Visits ----------------------------- */
 
-function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened }) {
+function OpenVisitSheet({ visitsCol, onClose, onOpened }) {
   const [mode, setMode] = useState("registered"); // "registered" | "walkin" | "register"
   const [patientQuery, setPatientQuery] = useState("");
   const [patient, setPatient] = useState(null);
@@ -3374,9 +3348,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const matchedPatients = patientQuery
-    ? patients.filter((p) => p.name.toLowerCase().includes(patientQuery.toLowerCase()) || p.hospital_number.toLowerCase().includes(patientQuery.toLowerCase())).slice(0, 5)
-    : [];
+  const { matches: matchedPatients, searching } = usePatientMatches(patientQuery);
 
   const submit = async () => {
     setError("");
@@ -3392,7 +3364,8 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
       } else if (mode === "walkin") {
         payload = { patientName: walkinName.trim() };
       } else {
-        const newPatient = await patientsCol.create({ ...regForm, phone: cleanPhone(regForm.phone) });
+        const newPatient = await api.post("/api/patients", { ...regForm, phone: cleanPhone(regForm.phone) });
+        patientsChanged();
         const number = newPatient.hospitalNumber || regForm.hospitalNumber; // assigned when left blank
         payload = { patientId: newPatient.id, patientName: regForm.name, hospitalNumber: number };
         setPatient({ id: newPatient.id, name: regForm.name, hospital_number: number });
@@ -3438,7 +3411,7 @@ function OpenVisitSheet({ patients, patientsCol, visitsCol, onClose, onOpened })
                   ))}
                 </div>
               )}
-              {matchedPatients.length === 0 && patientQuery && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 5 }}>No match — use Walk-in or Register new.</div>}
+              {matchedPatients.length === 0 && patientQuery && !searching && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 5 }}>No match — use Walk-in or Register new.</div>}
             </>
           )}
         </Field>
@@ -3479,7 +3452,7 @@ const VISIT_ITEM_TYPES = [
   { id: "investigation", label: "Investigation" },
 ];
 
-function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onMutate, currentUser }) {
+function VisitDetailSheet({ visitId, inventory, services, onClose, onMutate, currentUser }) {
   const [visit, setVisit] = useState(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceError, setInvoiceError] = useState("");
@@ -3565,10 +3538,10 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
     const tab = window.open("", "_blank");
     setInvoiceBusy(true);
     try {
-      const patient = patients.find((p) => p.id === visit.patient_id);
+      // The server takes the patient's details from the record.
       const blob = await postForBlob("/api/documents/invoice", {
         visitId,
-        patient: { name: visit.patient_name, gender: patient?.gender || "", age: patient?.age || "", mrn: visit.hospital_number },
+        patient: { name: visit.patient_name, mrn: visit.hospital_number },
       });
       const url = URL.createObjectURL(blob);
       if (tab) tab.location.href = url;
@@ -3586,7 +3559,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
     const tab = window.open("", "_blank");
     setLetterBusy(true);
     try {
-      const patient = patients.find((p) => p.id === visit.patient_id);
+      const patient = visit.patient_id ? await api.get(`/api/patients/${visit.patient_id}`).catch(() => null) : null;
       const blob = await postForBlob("/api/documents/medical-letter", {
         date: letterForm.date || new Date().toLocaleDateString("en-GB"),
         patient: { name: visit.patient_name, gender: patient?.gender || "", age: patient?.age || "", folder: visit.hospital_number },
@@ -3782,7 +3755,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
   );
 }
 
-function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, currentUser }) {
+function Visits({ visitsCol, inventoryCol, servicesCol, onMutate, currentUser }) {
   const { data: visits } = visitsCol;
   const [query, setQuery] = useState("");
   const [showOpen, setShowOpen] = useState(false);
@@ -3798,10 +3771,21 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
     ["all", "All", () => true],
   ];
   const q = query.trim().toLowerCase();
-  // A search looks through every visit, whichever list is showing.
-  const filtered = q
-    ? visits.filter((v) => v.patient_name.toLowerCase().includes(q) || (v.hospital_number || "").toLowerCase().includes(q))
-    : visits.filter(VIEWS.find(([id]) => id === view)[2]);
+  // A search looks through every visit, whichever list is showing: the ones already here at once,
+  // then whatever the server finds further back.
+  const [found, setFound] = useState({ q: "", rows: [] });
+  useEffect(() => {
+    if (!q) return undefined;
+    let live = true;
+    const timer = setTimeout(() => {
+      api.get(`/api/visits?q=${encodeURIComponent(q)}`).then((rows) => { if (live) setFound({ q, rows }); }).catch(() => {});
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [q, visits]);
+  const filtered = !q
+    ? visits.filter(VIEWS.find(([id]) => id === view)[2])
+    : found.q === q ? found.rows
+    : visits.filter((v) => v.patient_name.toLowerCase().includes(q) || (v.hospital_number || "").toLowerCase().includes(q));
   const [shown, moreButton] = useMore(filtered, `${view}|${q}`);
   const canVisit = can(currentUser, "visits.write");
 
@@ -3841,8 +3825,6 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
 
       {showOpen && (
         <OpenVisitSheet
-          patients={patientsCol.data}
-          patientsCol={patientsCol}
           visitsCol={visitsCol}
           onClose={() => setShowOpen(false)}
           onOpened={(visit) => { setShowOpen(false); setActiveVisitId(visit.id); }}
@@ -3854,7 +3836,6 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
           visitId={activeVisitId}
           inventory={inventoryCol.data}
           services={servicesCol.data}
-          patients={patientsCol.data}
           onClose={() => { setActiveVisitId(null); visitsCol.refresh(); }}
           onMutate={() => { visitsCol.refresh(); inventoryCol.refresh(); onMutate(); }}
           currentUser={currentUser}
@@ -4546,19 +4527,26 @@ export default function App() {
 
   const ready = !!currentUser;
 
-  const inventoryCol = useApiCollection("/api/inventory", { enabled: ready });
-  const transactionsCol = useApiCollection("/api/transactions", { enabled: ready });
-  const patientsCol = useApiCollection("/api/patients", { enabled: ready });
-  const familiesCol = useApiCollection("/api/families", { enabled: ready });
-  const restocksCol = useApiCollection("/api/restocks", { enabled: ready });
+  // A screen is built, and its data fetched, the first time it is opened; then it stays.
+  const [opened, setOpened] = useState(() => new Set(["dashboard"]));
+  const here = showSettings ? [tab, "settings"] : [tab];
+  if (here.some((x) => !opened.has(x))) setOpened(new Set([...opened, ...here]));
+  useEffect(() => { if (!currentUser) setOpened(new Set(["dashboard"])); }, [currentUser]);
+  const need = (...screens) => ready && screens.some((x) => opened.has(x));
+
+  const inventoryCol = useApiCollection("/api/inventory", { enabled: need("inventory", "visits", "waiting", "settings") });
+  const transactionsCol = useApiCollection("/api/transactions", { enabled: need("dashboard", "finance", "report") });
+  const familiesCol = useApiCollection("/api/families", { enabled: need("patients") });
+  const restocksCol = useApiCollection("/api/restocks", { enabled: need("inventory") });
   const servicesCol = useApiCollection("/api/services", { enabled: ready });
-  const visitsCol = useApiCollection("/api/visits", { enabled: ready });
-  const reconciliationsCol = useApiCollection("/api/reconciliations", { enabled: ready });
-  const auditCol = useApiCollection("/api/audit-log", { enabled: ready && isAdminTier(currentUser?.role) });
+  const visitsCol = useApiCollection("/api/visits", { enabled: need("visits", "waiting") });
+  const reconciliationsCol = useApiCollection("/api/reconciliations", { enabled: need("finance") });
+  const auditCol = useApiCollection("/api/audit-log", { enabled: need("settings") && isAdminTier(currentUser?.role) });
   const staffEndpoint = !currentUser ? "/api/staff"
     : currentUser.role === "Super Admin" ? "/api/staff"
     : `/api/staff?location_id=${currentUser.location_id}`;
-  const staffCol = useApiCollection(staffEndpoint, { enabled: ready });
+  // The roster editor, reached from Home, needs the staff list too.
+  const staffCol = useApiCollection(staffEndpoint, { enabled: ready && (opened.has("settings") || canEditRoster(currentUser)) });
   const locationsCol = useApiCollection("/api/locations", { enabled: ready });
   const rosterEndpoint = !currentUser || currentUser.role === "Super Admin"
     ? "/api/staff-roster"
@@ -4577,7 +4565,7 @@ export default function App() {
 
   const wipeAll = async (pin) => {
     await api.post("/api/admin/wipe", { pin });
-    inventoryCol.refresh(); transactionsCol.refresh(); patientsCol.refresh();
+    inventoryCol.refresh(); transactionsCol.refresh(); patientsChanged();
     restocksCol.refresh(); reconciliationsCol.refresh();
     visitsCol.refresh(); auditCol.refresh(); refreshSummary();
   };
@@ -4743,30 +4731,40 @@ export default function App() {
         <div className="fm-main">
           {/* Tabs are mounted once and hidden with CSS — no unmount/remount on tab switch */}
           <div hidden={tab !== "dashboard"}>
-            <Dashboard inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} patientsCol={patientsCol} transactionsCol={transactionsCol} staffCol={staffCol} rosterCol={rosterCol} locations={locationsCol.data} summary={weekSummary} setTab={setTab} onSettings={() => setShowSettings(true)} currentUser={currentUser} onMutate={refreshAllAfterMutation} showWaitingButton={!isDesktop && canViewClinical(currentUser.role)} waitingCount={waiting.rows?.length} />
+            <Dashboard servicesCol={servicesCol} transactionsCol={transactionsCol} staffCol={staffCol} rosterCol={rosterCol} summary={weekSummary} setTab={setTab} onSettings={() => setShowSettings(true)} currentUser={currentUser} showWaitingButton={!isDesktop && canViewClinical(currentUser.role)} waitingCount={waiting.rows?.length} />
           </div>
-          {canViewClinical(currentUser.role) && (
+          {canViewClinical(currentUser.role) && opened.has("waiting") && (
             <div hidden={tab !== "waiting"}>
-              <WaitingScreen waiting={waiting} inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} patientsCol={patientsCol} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
+              <WaitingScreen waiting={waiting} inventoryCol={inventoryCol} servicesCol={servicesCol} visitsCol={visitsCol} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
             </div>
           )}
-          <div hidden={tab !== "inventory"}>
-            <InventoryWithRefresh inventoryCol={inventoryCol} restocksCol={restocksCol} currentUser={currentUser} summary={weekSummary} onMutate={refreshAllAfterMutation} />
-          </div>
-          <div hidden={tab !== "finance"}>
-            <FinanceWithRefresh transactionsCol={transactionsCol} patientsCol={patientsCol} servicesCol={servicesCol} reconciliationsCol={reconciliationsCol} summary={weekSummary} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
-          </div>
-          <div hidden={tab !== "visits"}>
-            <Visits visitsCol={visitsCol} patientsCol={patientsCol} inventoryCol={inventoryCol} servicesCol={servicesCol} onMutate={refreshAllAfterMutation} currentUser={currentUser} />
-          </div>
-          <div hidden={tab !== "patients"}>
-            <Patients patientsCol={patientsCol} familiesCol={familiesCol} currentUser={currentUser} />
-          </div>
-          <div hidden={tab !== "report"}>
-            {isAdminTier(currentUser.role)
-              ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} />
-              : <Report currentUser={currentUser} ready={ready} />}
-          </div>
+          {opened.has("inventory") && (
+            <div hidden={tab !== "inventory"}>
+              <InventoryWithRefresh inventoryCol={inventoryCol} restocksCol={restocksCol} currentUser={currentUser} summary={weekSummary} onMutate={refreshAllAfterMutation} />
+            </div>
+          )}
+          {opened.has("finance") && (
+            <div hidden={tab !== "finance"}>
+              <FinanceWithRefresh transactionsCol={transactionsCol} servicesCol={servicesCol} reconciliationsCol={reconciliationsCol} summary={weekSummary} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
+            </div>
+          )}
+          {opened.has("visits") && can(currentUser, "patients.read") && (
+            <div hidden={tab !== "visits"}>
+              <Visits visitsCol={visitsCol} inventoryCol={inventoryCol} servicesCol={servicesCol} onMutate={refreshAllAfterMutation} currentUser={currentUser} />
+            </div>
+          )}
+          {opened.has("patients") && can(currentUser, "patients.read") && (
+            <div hidden={tab !== "patients"}>
+              <Patients familiesCol={familiesCol} currentUser={currentUser} />
+            </div>
+          )}
+          {opened.has("report") && (
+            <div hidden={tab !== "report"}>
+              {isAdminTier(currentUser.role)
+                ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} />
+                : <Report currentUser={currentUser} ready={ready} />}
+            </div>
+          )}
 
           <BottomNav tab={tab} setTab={setTab} role={currentUser.role} />
         </div>
