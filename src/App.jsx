@@ -3879,8 +3879,9 @@ const FBC_PARAMS = [
   { parameter: "Basophil #", unit: "10^3/UL", range: "0 - 0.1" },
   { parameter: "Monocyte #", unit: "10^3/UL", range: "0.2 - 0.8" },
   { parameter: "RBC", unit: "10^6/UL", range: "4.5 - 6.5" },
-  { parameter: "HGB", unit: "g/dl", range: "11.5 - 16.0" },
-  { parameter: "HCT", unit: "%", range: "37 - 47" },
+  // Differ by gender: filled in once it is chosen, from the server's table.
+  { parameter: "HGB", unit: "g/dl", range: "" },
+  { parameter: "HCT", unit: "%", range: "" },
   { parameter: "MCV", unit: "FL", range: "78 - 100" },
   { parameter: "MCH", unit: "Pg", range: "27.0 - 32.0" },
   { parameter: "MCHC", unit: "g/dl", range: "31.0 - 37.0" },
@@ -4009,6 +4010,19 @@ function LabReportSheet({ onClose }) {
   const [error, setError] = useState("");
 
   const resolvedInvestigation = investigation === "Other" ? customInvestigation : investigation;
+
+  // Show the reference ranges that will be printed. The server applies them whatever is shown here.
+  const [ranges, setRanges] = useState(null);
+  useEffect(() => { api.get("/api/lab-reference-ranges").then(setRanges).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!ranges) return;
+    setRows((prev) => prev.map((r) => {
+      const d = ranges[r.parameter.trim()];
+      if (!d || (r.range && r.range !== d.Female && r.range !== d.Male)) return r; // typed by hand
+      const range = patient.gender ? d[patient.gender] : d.Female === d.Male ? d.Female : "";
+      return range === r.range ? r : { ...r, range };
+    }));
+  }, [ranges, patient.gender, reportType, investigation]);
 
   const updateRow = (i, field, val) => {
     setRows((prev) => prev.map((r, idx) => idx === i ? { ...r, [field]: val } : r));
