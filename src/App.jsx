@@ -10,7 +10,8 @@ import {
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
   Type, Contrast, LayoutList, Fingerprint
 } from "lucide-react";
-import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
+import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn, getDeviceTrust, saveDeviceTrust } from "./api";
+import { isBiometricAvailable, getBioRecord, removeBioEnrollment, purgeOldBioRecords, enrollBiometric, prepareBiometric, signInWithBiometric } from "./lib/biometric";
 import { watchPresence, watchUse } from "./lib/presence";
 import { getA11y, setA11y, applyA11y } from "./utils/a11y.js";
 import { haptic } from "./lib/haptics";
@@ -798,6 +799,7 @@ function CreateAdminScreen({ onDone }) {
     try {
       const r = await api.post("/api/auth/setup-admin", { name: name.trim(), pin });
       setToken(r.token);
+      saveDeviceTrust(r.trust);
       onDone(r.user);
     } catch (e) {
       setError(e.message);
@@ -828,77 +830,20 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-/* ── Biometric helpers ─────────────────────────────────────────────────────── */
-const BIO_KEY = (staffId) => `cg_bio_${staffId}`;
+purgeOldBioRecords();
 
-async function isBiometricAvailable() {
+// Where this device is, for the at-the-clinic check at sign-in. A Super Admin is never checked.
+async function signInLocation(user) {
+  if (user.role === "Super Admin") return { lat: null, lng: null };
   try {
-    return !!(window.PublicKeyCredential &&
-      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-  } catch { return false; }
+    const pos = await new Promise((res, rej) =>
+      navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
+    );
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch { return { lat: null, lng: null }; }
 }
 
-function getBioRecord(staffId) {
-  try { return JSON.parse(localStorage.getItem(BIO_KEY(staffId)) || "null"); } catch { return null; }
-}
-
-function b64ToUint8(b64) {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-function uint8ToB64(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
-}
-
-async function enrollBiometric(staffId, staffName) {
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  const cred = await navigator.credentials.create({
-    publicKey: {
-      challenge,
-      rp: { name: "Clinigram FM", id: window.location.hostname },
-      user: {
-        id: new TextEncoder().encode(staffId),
-        name: staffName,
-        displayName: staffName,
-      },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: {
-        authenticatorAttachment: "platform",
-        userVerification: "required",
-        residentKey: "preferred",
-      },
-      timeout: 60000,
-    },
-  });
-  const credId = uint8ToB64(cred.rawId);
-  const existing = getBioRecord(staffId) || {};
-  localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...existing, credId }));
-  return credId;
-}
-
-async function triggerBiometric(staffId) {
-  const rec = getBioRecord(staffId);
-  if (!rec?.credId) throw new Error("No biometric enrolled");
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      allowCredentials: [{ type: "public-key", id: b64ToUint8(rec.credId) }],
-      userVerification: "required",
-      timeout: 60000,
-    },
-  });
-  return rec.token || null;
-}
-
-function saveBioToken(staffId, token) {
-  const rec = getBioRecord(staffId);
-  if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
-}
-
-function removeBioEnrollment(staffId) {
-  localStorage.removeItem(BIO_KEY(staffId));
-}
-/* ─────────────────────────────────────────────────────────────────────────── */
+const biometricError = (err) => (err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
 
 function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
   const active = staffList.filter((u) => u.active);
@@ -906,17 +851,19 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
   const [bioUser, setBioUser] = useState(null);
   const [bioError, setBioError] = useState("");
 
+  useEffect(() => {
+    for (const u of staffList) if (getBioRecord(u.id)) prepareBiometric(u.id);
+  }, [staffList]);
+
   const handleBioTap = async (u, e) => {
     e.stopPropagation();
     haptic();
     setBioUser(u.id);
     setBioError("");
     try {
-      const token = await triggerBiometric(u.id);
-      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
-      await onBioLogin(u, token);
+      await onBioLogin(u);
     } catch (err) {
-      setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+      setBioError(biometricError(err));
     } finally {
       setBioUser(null);
     }
@@ -975,27 +922,18 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
 
   useEffect(() => {
     isBiometricAvailable().then(setBioAvailable);
-  }, []);
-
-  const getLocation = async () => {
-    if (user.role === "Super Admin") return { lat: null, lng: null };
-    try {
-      const pos = await new Promise((res, rej) =>
-        navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
-      );
-      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    } catch { return { lat: null, lng: null }; }
-  };
+    if (getBioRecord(user.id)) prepareBiometric(user.id);
+  }, [user.id]);
 
   const submit = async () => {
     if (signingIn.current) return;
     signingIn.current = true;
     setBusy(true); setError("");
     try {
-      const { lat, lng } = await getLocation();
-      const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
+      const { lat, lng } = await signInLocation(user);
+      const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng, trust: getDeviceTrust() });
       setToken(r.token);
-      saveBioToken(user.id, r.token);
+      saveDeviceTrust(r.trust);
       if (bioAvailable && !hasBio) {
         setPendingUser(r.user);
         setEnrollPrompt(true);
@@ -1013,14 +951,9 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const triggerBio = async () => {
     setBusy(true); setError("");
     try {
-      const token = await triggerBiometric(user.id);
-      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
-      setToken(token);
-      const me = await checkSignIn();
-      saveBioToken(user.id, getToken());
-      onSuccess(me);
+      onSuccess(await signInWithBiometric(user.id, () => signInLocation(user)));
     } catch (err) {
-      setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
+      setError(biometricError(err));
       setBusy(false);
     }
   };
@@ -1028,7 +961,6 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const doEnroll = async () => {
     try {
       await enrollBiometric(user.id, user.name);
-      saveBioToken(user.id, getToken());
     } catch { /* user declined or not available — that's fine */ }
     setEnrollPrompt(false);
     onSuccess(pendingUser);
@@ -1043,7 +975,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
           </div>
           <div style={{ fontWeight: 800, fontSize: 16, color: INK, marginBottom: 8 }}>Enable biometric login?</div>
           <div style={{ fontSize: 13, color: MUTE, lineHeight: 1.5, marginBottom: 20 }}>
-            Sign in next time with Face ID or your fingerprint — no PIN needed.
+            Sign in next time with Face ID or your fingerprint — no PIN needed. Only turn this on for a phone or computer that only you unlock.
           </div>
           <PrimaryButton onClick={doEnroll} color={RED}><Fingerprint size={15} /> Enable</PrimaryButton>
           <GhostButton onClick={() => { setEnrollPrompt(false); onSuccess(pendingUser); }} style={{ marginTop: 10, width: "100%" }}>Not now</GhostButton>
@@ -1178,16 +1110,12 @@ function AuthGate({ onLogin }) {
   if (staffList.length === 0) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
-  const handleBioLogin = async (u, token) => {
-    setToken(token);
+  const handleBioLogin = async (u) => {
     try {
-      const me = await checkSignIn();
-      saveBioToken(u.id, getToken());
-      onLogin(me);
+      onLogin(await signInWithBiometric(u.id, () => signInLocation(u)));
     } catch (e) {
-      setToken(null);
-      removeBioEnrollment(u.id);
-      setPicked(u);
+      if (!e.passkeyGone) throw e;
+      setPicked(u); // this fingerprint sign-in was cancelled (PIN or role changed): use the PIN
     }
   };
 
@@ -1776,6 +1704,15 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
 
   const isAdmin = isAdminTier(currentUser.role);
 
+  const [bioOn, setBioOn] = useState(() => !!getBioRecord(currentUser.id));
+  const turnOffBio = async () => {
+    const { credId } = getBioRecord(currentUser.id) || {};
+    if (!window.confirm("Turn off fingerprint / Face ID sign-in for your account on this device?")) return;
+    try { if (credId) await api.del(`/api/auth/passkey/${encodeURIComponent(credId)}`); }
+    catch (e) { window.alert(e.message); return; }
+    removeBioEnrollment(currentUser.id); setBioOn(false);
+  };
+
   const toggleA11y = (key) => {
     const next = { ...a11y, [key]: !a11y[key] };
     setA11yState(next);
@@ -1818,6 +1755,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
     try {
       const r = await api.put("/api/auth/my-pin", { oldPin, newPin });
       if (r?.token) setToken(r.token); // the new PIN ends other sign-ins; this one carries on
+      removeBioEnrollment(currentUser.id); // and any fingerprint sign-in, which was tied to the old PIN
       setView("main"); setOldPin(""); setNewPin(""); setNewPin2(""); setPinError("");
     } catch (e) { setPinError(e.message); }
   };
@@ -1979,6 +1917,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
       {(isAdmin || currentUser.role === "Lab Scientist") && <SettingsRow icon={<FileText size={16} color={TEAL} />} label="Report signatory" onClick={() => setView("reportSignature")} />}
       {canEditRoster(currentUser) && <SettingsRow icon={<CalendarDays size={16} color={TEAL} />} label="Manage duty roster" onClick={() => setView("manageRoster")} />}
       {currentUser.role === "Super Admin" && <SettingsRow icon={<LayoutDashboard size={16} color={TEAL} />} label="Manage branches" onClick={() => setView("manageBranches")} />}
+      {bioOn && <SettingsRow icon={<Fingerprint size={16} color={RED} />} label="Turn off fingerprint sign-in here" onClick={turnOffBio} />}
       <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label="Privacy & NDPA notice" onClick={() => setView("privacy")} />
       {isAdmin && <SettingsRow icon={<ScrollText size={16} color={RED} />} label="Audit log" onClick={() => setView("audit")} />}
       {isAdmin && <SettingsRow icon={<Download size={16} color={TEAL} />} label={exporting ? "Exporting..." : "Export all data (.json)"} onClick={exportData} />}
