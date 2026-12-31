@@ -11,6 +11,7 @@ import {
   Type, Contrast, LayoutList, Fingerprint
 } from "lucide-react";
 import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
+import { isBiometricAvailable, hasBiometric, getLocation, enrollBiometric, biometricSignIn } from "./lib/biometric";
 import { watchPresence, watchUse } from "./lib/presence";
 import { getA11y, setA11y, applyA11y } from "./utils/a11y.js";
 import { haptic } from "./lib/haptics";
@@ -828,79 +829,7 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-/* ── Biometric helpers ─────────────────────────────────────────────────────── */
-const BIO_KEY = (staffId) => `cg_bio_${staffId}`;
-
-async function isBiometricAvailable() {
-  try {
-    return !!(window.PublicKeyCredential &&
-      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-  } catch { return false; }
-}
-
-function getBioRecord(staffId) {
-  try { return JSON.parse(localStorage.getItem(BIO_KEY(staffId)) || "null"); } catch { return null; }
-}
-
-function b64ToUint8(b64) {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-function uint8ToB64(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
-}
-
-async function enrollBiometric(staffId, staffName) {
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  const cred = await navigator.credentials.create({
-    publicKey: {
-      challenge,
-      rp: { name: "Clinigram FM", id: window.location.hostname },
-      user: {
-        id: new TextEncoder().encode(staffId),
-        name: staffName,
-        displayName: staffName,
-      },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: {
-        authenticatorAttachment: "platform",
-        userVerification: "required",
-        residentKey: "preferred",
-      },
-      timeout: 60000,
-    },
-  });
-  const credId = uint8ToB64(cred.rawId);
-  const existing = getBioRecord(staffId) || {};
-  localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...existing, credId }));
-  return credId;
-}
-
-async function triggerBiometric(staffId) {
-  const rec = getBioRecord(staffId);
-  if (!rec?.credId) throw new Error("No biometric enrolled");
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      allowCredentials: [{ type: "public-key", id: b64ToUint8(rec.credId) }],
-      userVerification: "required",
-      timeout: 60000,
-    },
-  });
-  return rec.token || null;
-}
-
-function saveBioToken(staffId, token) {
-  const rec = getBioRecord(staffId);
-  if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
-}
-
-function removeBioEnrollment(staffId) {
-  localStorage.removeItem(BIO_KEY(staffId));
-}
-/* ─────────────────────────────────────────────────────────────────────────── */
-
-function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
+function UserSelectScreen({ staffList, branch, onPick, onLogin }) {
   const active = staffList.filter((u) => u.active);
   const [showRoster, setShowRoster] = useState(false);
   const [bioUser, setBioUser] = useState(null);
@@ -912,9 +841,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
     setBioUser(u.id);
     setBioError("");
     try {
-      const token = await triggerBiometric(u.id);
-      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
-      await onBioLogin(u, token);
+      onLogin(await biometricSignIn(u));
     } catch (err) {
       setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
     } finally {
@@ -938,7 +865,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
           <CalendarDays size={17} /> View duty roster
         </button>
         {active.map((u) => {
-          const hasBio = !!getBioRecord(u.id)?.credId;
+          const hasBio = hasBiometric(u.id);
           return (
             <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: SURFACE, border: "none", borderRadius: 18, padding: "12px 14px", marginBottom: 14, cursor: "pointer", boxShadow: SHADOW_ON_RED }}>
               <Avatar name={u.name} role={u.role} />
@@ -971,31 +898,20 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const [pendingUser, setPendingUser] = useState(null);
   const signingIn = useRef(false);
 
-  const hasBio = !!getBioRecord(user.id)?.credId;
+  const hasBio = hasBiometric(user.id);
 
   useEffect(() => {
     isBiometricAvailable().then(setBioAvailable);
   }, []);
-
-  const getLocation = async () => {
-    if (user.role === "Super Admin") return { lat: null, lng: null };
-    try {
-      const pos = await new Promise((res, rej) =>
-        navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
-      );
-      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    } catch { return { lat: null, lng: null }; }
-  };
 
   const submit = async () => {
     if (signingIn.current) return;
     signingIn.current = true;
     setBusy(true); setError("");
     try {
-      const { lat, lng } = await getLocation();
+      const { lat, lng } = await getLocation(user.role);
       const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
       setToken(r.token);
-      saveBioToken(user.id, r.token);
       if (bioAvailable && !hasBio) {
         setPendingUser(r.user);
         setEnrollPrompt(true);
@@ -1013,12 +929,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const triggerBio = async () => {
     setBusy(true); setError("");
     try {
-      const token = await triggerBiometric(user.id);
-      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
-      setToken(token);
-      const me = await checkSignIn();
-      saveBioToken(user.id, getToken());
-      onSuccess(me);
+      onSuccess(await biometricSignIn(user));
     } catch (err) {
       setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
       setBusy(false);
@@ -1028,7 +939,6 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const doEnroll = async () => {
     try {
       await enrollBiometric(user.id, user.name);
-      saveBioToken(user.id, getToken());
     } catch { /* user declined or not available — that's fine */ }
     setEnrollPrompt(false);
     onSuccess(pendingUser);
@@ -1178,23 +1088,10 @@ function AuthGate({ onLogin }) {
   if (staffList.length === 0) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
-  const handleBioLogin = async (u, token) => {
-    setToken(token);
-    try {
-      const me = await checkSignIn();
-      saveBioToken(u.id, getToken());
-      onLogin(me);
-    } catch (e) {
-      setToken(null);
-      removeBioEnrollment(u.id);
-      setPicked(u);
-    }
-  };
-
   if (picked) {
     return <PinEntryScreen user={picked} onBack={() => setPicked(null)} onSuccess={onLogin} />;
   }
-  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} onBioLogin={handleBioLogin} />;
+  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} onLogin={onLogin} />;
 }
 
 /* ----------------------------- Manage Users (Admin) ----------------------------- */
@@ -2646,15 +2543,17 @@ function RestockSheet({ item, restocksCol, onClose }) {
   const [qty, setQty] = useState("");
   const [unitCost, setUnitCost] = useState(item.cost_price || "");
   const [supplier, setSupplier] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
     const q = Number(qty);
     if (!q || q <= 0) { setError("Enter a valid quantity"); return; }
+    if (item.expiry_date && !expiryDate) { setError("Enter the expiry date of the stock you received"); return; }
     setBusy(true);
     try {
-      await restocksCol.create({ itemId: item.id, qtyAdded: q, unitCost: unitCost || null, supplier });
+      await restocksCol.create({ itemId: item.id, qtyAdded: q, unitCost: unitCost || null, supplier, expiryDate: expiryDate || null });
       onClose();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -2664,6 +2563,7 @@ function RestockSheet({ item, restocksCol, onClose }) {
     <Sheet title={`Restock ${item.name}`} onClose={onClose}>
       <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>Current stock: {item.quantity} {item.unit}</div>
       <Field label={`Quantity received (${item.unit})`}><Input type="number" value={qty} onChange={(e) => { setQty(e.target.value); setError(""); }} placeholder="0" autoFocus /></Field>
+      <Field label={`Expiry date of this stock${item.expiry_date ? "" : " (optional)"}`}><Input type="date" value={expiryDate} onChange={(e) => { setExpiryDate(e.target.value); setError(""); }} /></Field>
       <Field label="Unit cost (₦, optional)"><Input type="number" value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="0" /></Field>
       <Field label="Supplier (optional)"><Input value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="e.g. MedPlus Distributors" /></Field>
       {error && <div style={{ color: RED_TEXT, fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>{error}</div>}
@@ -4042,6 +3942,17 @@ function ReportSections({ sections, setSections }) {
   );
 }
 
+// Ranges that differ by gender (the server holds the same figures). FBC_PARAMS lists the female ones.
+const FBC_BY_GENDER = {
+  HGB: { Female: "11.5 - 16.0", Male: "13.3 - 18.0" },
+  HCT: { Female: "37 - 47", Male: "40 - 54" },
+};
+// Swaps a standard range for the chosen gender's, leaving anything typed by hand alone.
+const rangesFor = (rows, gender) => rows.map((r) => {
+  const by = FBC_BY_GENDER[r.parameter];
+  return by?.[gender] && Object.values(by).includes(r.range) ? { ...r, range: by[gender] } : r;
+});
+
 function emptyTableRow() {
   return { parameter: "", unit: "", result: "", range: "" };
 }
@@ -4084,14 +3995,14 @@ function LabReportSheet({ onClose }) {
   const handleTypeChange = (t) => {
     setReportType(t);
     setInvestigation("");
-    if (t === "Table") setRows(FBC_PARAMS.map((p) => ({ ...p, result: "" })));
+    if (t === "Table") setRows(rangesFor(FBC_PARAMS.map((p) => ({ ...p, result: "" })), patient.gender));
     if (t === "M/C/S") setInvestigation("M/C/S");
   };
 
   const handleInvestigationChange = (v) => {
     setInvestigation(v);
     if (v === "FBC (Full Blood Count)") {
-      setRows(FBC_PARAMS.map((p) => ({ ...p, result: "" })));
+      setRows(rangesFor(FBC_PARAMS.map((p) => ({ ...p, result: "" })), patient.gender));
     } else if (v !== "Other") {
       setRows([emptyTableRow()]);
     }
@@ -4200,7 +4111,7 @@ function LabReportSheet({ onClose }) {
         <Field label="Full Name"><Input value={patient.name} onChange={(e) => setPatient((p) => ({ ...p, name: e.target.value }))} placeholder="Patient name" /></Field>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <Field label="Gender">
-            <select value={patient.gender} onChange={(e) => setPatient((p) => ({ ...p, gender: e.target.value }))} style={inputStyle}>
+            <select value={patient.gender} onChange={(e) => { const gender = e.target.value; setPatient((p) => ({ ...p, gender })); setRows((prev) => rangesFor(prev, gender)); }} style={inputStyle}>
               <option value="">Select…</option>
               {["Female", "Male"].map((g) => <option key={g}>{g}</option>)}
             </select>
