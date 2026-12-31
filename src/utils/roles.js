@@ -4,6 +4,7 @@ const CARE = { not: ["HR"] };
 const permits = (rule, role) => (Array.isArray(rule) ? rule.includes(role) : !!rule && !!role && !rule.not.includes(role));
 
 const RULES = {
+  "patients.read": CARE,
   "patients.write": CARE,
   "patients.delete": [],
   "visits.write": CARE,
@@ -11,7 +12,6 @@ const RULES = {
   "payments.void": ["Accounts"],
   "balance.writeoff": [],       // Super Admin only, see SUPER_ONLY
   "money.log": CARE,
-  "money.view": CARE,
   "money.history": ["Accounts"],
   "stock.add": ["Pharmacist", "Nurse"],
   "stock.correct": ["Pharmacist"],

@@ -1,6 +1,12 @@
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const TOKEN_KEY = "clinigram_token";
 const DEVICE_KEY = "clinigram_device";
+const TRUST_KEY = "clinigram_trust";
+
+// Shows the server that this browser has been signed in on before, so that strangers guessing PINs
+// elsewhere can't lock staff out of it. It gives no access, and stays after sign-out.
+export const getDeviceTrust = () => localStorage.getItem(TRUST_KEY) || undefined;
+export const saveDeviceTrust = (trust) => { if (trust) localStorage.setItem(TRUST_KEY, trust); };
 
 export const getDeviceCode = () => localStorage.getItem(DEVICE_KEY) || "";
 export const setDeviceCode = (code) => localStorage.setItem(DEVICE_KEY, String(code).trim());
@@ -97,6 +103,7 @@ async function send(method, path, body) {
     const err = new Error(message);
     err.status = res.status;
     err.deviceRequired = !!data?.deviceRequired;
+    err.passkeyGone = !!data?.passkeyGone;
     throw err;
   }
   return data;

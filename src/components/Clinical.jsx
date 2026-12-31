@@ -504,7 +504,12 @@ function NoteEditor({ visitId, note, canPrivate, knownAllergy, lastVisit, lastVi
 
   useEffect(() => {
     if (!dirty || busy) return;
-    const timer = setTimeout(() => { queueSave().catch(() => setSaveFailed(true)); }, 4000);
+    const timer = setTimeout(() => {
+      queueSave().catch((e) => {
+        setSaveFailed(true);
+        if (e.status === 403 || e.status === 409) setError(e.message); // signed or taken over elsewhere
+      });
+    }, 4000);
     return () => clearTimeout(timer);
   }, [key, busy]);
 
@@ -844,6 +849,16 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   const [vitalsError, setVitalsError] = useState("");
   const lastVitals = useMemo(() => latestVitals(readings, visitId), [readings, visitId]);
 
+  // Finishing someone else's draft has to be asked for, and is recorded.
+  const takeOver = async (n) => {
+    if (!window.confirm(`${n.doctor_name || "Another doctor"} is writing this note. Take it over? It will be recorded in your name.`)) return;
+    try {
+      const note = await api.post(`/api/visits/${visitId}/clinical-notes/${n.id}/takeover`, {});
+      await load();
+      setEditor({ note: { ...n, ...note } });
+    } catch (e) { setError(e.message); load(); }
+  };
+
   const load = useCallback(async () => {
     if (!canViewClinical(role)) return; // don't even ask the server (it would refuse)
     try { setNotes(await api.get(`/api/visits/${visitId}/clinical-notes`)); setError(""); }
@@ -905,6 +920,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
   const canWrite = WRITE_NOTE_ROLES.includes(role);
   const canVitals = VITALS_ROLES.includes(role);
   const allergyText = allAllergies(onRecord, notes || [], onRecord.length ? [] : histAllergy);
+  const ownDraft = (n) => !n.doctor_id || n.doctor_id === user.id;
   const noteEditor = (onClose) => <NoteEditor visitId={visitId} note={editor.note} canPrivate={role === "Doctor" || role === "Super Admin"} knownAllergy={allergyText} lastVisit={lastVisit} lastVitals={lastVitals} readings={readings} vitalsError={vitalsError} inventory={inventory} visitMeds={visitMeds} visitOpen={visitOpen} onDispensed={onDispensed} onClose={onClose} onSaved={load} />;
 
   if (noteOnly) {
@@ -938,13 +954,18 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13.5, fontWeight: 600, color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.chief_complaint || "(no complaint recorded)"}</div>
               <div style={{ fontSize: 11.5, color: n.status === "completed" ? TEAL_TEXT : RED_TEXT, fontWeight: 600 }}>
-                {n.status === "completed" ? <><Lock size={10} /> Completed {fmtDate(n.completed_at)}</> : "Draft"}
+                {n.status === "completed" ? <><Lock size={10} /> Completed {fmtDate(n.completed_at)}</> : ownDraft(n) ? "Draft" : `Draft by ${n.doctor_name || "another doctor"}`}
                 {n.diagnosis ? <span style={{ color: FAINT, fontWeight: 500 }}> · {n.diagnosis}</span> : null}
               </div>
             </div>
-            {n.status === "draft" && n.doctor_id === user.id && canWrite && visitOpen
+            {n.status === "draft" && canWrite && visitOpen && ownDraft(n)
               ? <Btn small tone="plain" onClick={() => setEditor({ note: n })}>Continue</Btn>
-              : <Btn small tone="plain" onClick={() => setViewing(n)}>View</Btn>}
+              : (
+                <div style={{ display: "flex", gap: 6 }}>
+                  <Btn small tone="plain" onClick={() => setViewing(n)}>View</Btn>
+                  {n.status === "draft" && canWrite && visitOpen && <Btn small tone="plain" onClick={() => takeOver(n)}>Take over</Btn>}
+                </div>
+              )}
           </div>
         ))
       )}
