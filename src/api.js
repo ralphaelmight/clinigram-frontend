@@ -1,6 +1,12 @@
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
 const TOKEN_KEY = "clinigram_token";
 const DEVICE_KEY = "clinigram_device";
+const TRUST_KEY = "clinigram_trust";
+
+// Shows the server that this browser has been signed in on before, so that strangers guessing PINs
+// elsewhere can't lock staff out of it. It gives no access, and stays after sign-out.
+export const getDeviceTrust = () => localStorage.getItem(TRUST_KEY) || undefined;
+export const saveDeviceTrust = (trust) => { if (trust) localStorage.setItem(TRUST_KEY, trust); };
 
 export const getDeviceCode = () => localStorage.getItem(DEVICE_KEY) || "";
 export const setDeviceCode = (code) => localStorage.setItem(DEVICE_KEY, String(code).trim());
@@ -124,6 +130,7 @@ async function send(method, path, body) {
     const err = new Error(message);
     err.status = res.status;
     err.deviceRequired = !!data?.deviceRequired;
+    err.passkeyGone = !!data?.passkeyGone;
     throw err;
   }
   return data;
@@ -138,23 +145,6 @@ export async function checkSignIn() {
   return user;
 }
 
-// Trades the key kept for fingerprint sign-in for a new sign-in. The server checks the location
-// first, and the key is good for nothing else.
-export async function biometricSignIn(bioToken, coords) {
-  const res = await fetch(`${BASE_URL}/api/auth/biometric`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${bioToken}` },
-    body: JSON.stringify(coords),
-  });
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* empty body */ }
-  if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
-  return data;
-}
 
 export const api = {
   get: (path) => request("GET", path),
