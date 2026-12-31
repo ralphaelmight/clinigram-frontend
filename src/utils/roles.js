@@ -11,6 +11,7 @@ const RULES = {
   "payments.take": CARE,
   "payments.void": ["Accounts"],
   "balance.writeoff": [],       // Super Admin only, see SUPER_ONLY
+  "money.view": CARE,
   "money.log": CARE,
   "money.history": ["Accounts"],
   "stock.add": ["Pharmacist", "Nurse"],

@@ -99,12 +99,12 @@ const NAV_ITEMS = [
 ];
 
 // Admins and Super Admins have Executive Reports where other staff have Report.
-// HR has no access to patient records, so no Visits or Patients screens.
-const PATIENT_TABS = new Set(["visits", "patients"]);
+// HR has no access to patient records or money, so no Visits, Patients or Finance screens.
+const TAB_RULES = { visits: "patients.read", patients: "patients.read", finance: "money.view" };
 
 const navItemsFor = (role) => (isAdminTier(role)
   ? NAV_ITEMS.map((it) => (it.id === "report" ? { ...it, label: "Reports", fullLabel: "Executive Reports" } : it))
-  : NAV_ITEMS.filter((it) => !PATIENT_TABS.has(it.id) || can({ role }, "patients.read")));
+  : NAV_ITEMS.filter((it) => !TAB_RULES[it.id] || can({ role }, TAB_RULES[it.id])));
 
 /* ----------------------------- Bottom Nav (mobile) ----------------------------- */
 
@@ -649,7 +649,9 @@ function Dashboard({ servicesCol, transactionsCol, staffCol, rosterCol, summary,
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />
           : canSeeDailyRevenue
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(todayExpense)} sub="today" />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />}
+          : can(currentUser, "money.view")
+          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />
+          : <LockedStat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" />}
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
         <Stat icon={<Users size={15} color={RED} />} color={RED} label="New patients" value={summary?.newPatients ?? "\u2014"} sub="this week" />
@@ -1036,7 +1038,7 @@ export default function App() {
               <InventoryWithRefresh inventoryCol={inventoryCol} restocksCol={restocksCol} currentUser={currentUser} summary={weekSummary} onMutate={refreshAllAfterMutation} />
             </div>
           )}
-          {opened.has("finance") && (
+          {opened.has("finance") && can(currentUser, "money.view") && (
             <div hidden={tab !== "finance"}>
               <FinanceWithRefresh transactionsCol={transactionsCol} servicesCol={servicesCol} reconciliationsCol={reconciliationsCol} summary={weekSummary} currentUser={currentUser} onMutate={refreshAllAfterMutation} />
             </div>

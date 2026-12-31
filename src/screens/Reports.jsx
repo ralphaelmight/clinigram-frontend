@@ -4,6 +4,7 @@ import { RED, RED_TEXT, TEAL, TEAL_TEXT, WHITE, SURFACE, MUTE, FAINT, SHADOW_CHI
 import { MoneyHead, MoneyBreakdown } from "../components/Money.jsx";
 
 /* ----------------------------- Report ----------------------------- */
+import { can } from "../utils/roles";
 
 export function Report({ currentUser, ready }) {
   const isAdmin = isAdminTier(currentUser.role);
@@ -46,7 +47,7 @@ export function Report({ currentUser, ready }) {
       <Card style={{ marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT }}>Summary</div></div>
         {isAdmin ? <Row label="Total revenue" value={fmtNaira(summary.revenue)} color={TEAL} /> : <LockedRow label="Total revenue" />}
-        <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} />
+        {can(currentUser, "money.view") ? <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} /> : <LockedRow label="Total expenditure" />}
         {isAdmin ? <Row label="Net position" value={fmtNaira(summary.netPosition)} color={summary.netPosition >= 0 ? TEAL : RED} bold /> : <LockedRow label="Net position" />}
         <Row label="New patient folders" value={summary.newPatients} />
         <Row label="Items needing reorder" value={summary.lowStockItems.length} color={summary.lowStockItems.length ? RED : undefined} />
