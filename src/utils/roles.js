@@ -4,6 +4,7 @@ const CARE = { not: ["HR"] };
 const permits = (rule, role) => (Array.isArray(rule) ? rule.includes(role) : !!rule && !!role && !rule.not.includes(role));
 
 const RULES = {
+  "patients.read": CARE,
   "patients.write": CARE,
   "patients.delete": [],
   "visits.write": CARE,

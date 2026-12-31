@@ -2,7 +2,8 @@
 // vite-plugin-pwa replaces self.__WB_MANIFEST with the actual precache list.
 
 const CACHE = "fm-v5";
-const PRECACHE_URLS = (self.__WB_MANIFEST || []).map((e) => e.url);
+// The icons are listed twice (as files and as manifest icons), and addAll refuses repeats.
+const PRECACHE_URLS = [...new Set((self.__WB_MANIFEST || []).map((e) => e.url))];
 
 // Install: precache shell + skipWaiting so new SW always activates immediately.
 self.addEventListener("install", (event) => {
@@ -67,7 +68,8 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/assets/")) {
     event.respondWith(
       caches.open(CACHE).then(async (cache) => {
-        const cached = await cache.match(request);
+        // Hashed files never differ by request headers, so a "Vary" header mustn't hide the cached copy.
+        const cached = await cache.match(request, { ignoreVary: true });
         const fresh = fetch(request).then((res) => {
           if (res.ok) cache.put(request, res.clone());
           return res;
