@@ -8,10 +8,10 @@ import {
   UserCog, Power, RotateCcw, History,
   FileText, Activity, CalendarClock, PackagePlus, Printer,
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
-  Type, Contrast, LayoutList, Fingerprint
+  Type, Contrast, LayoutList, Fingerprint, MapPin, Smartphone, Timer, Moon
 } from "lucide-react";
-import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
-import { watchPresence, watchUse } from "./lib/presence";
+import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn, biometricSignIn, bindSession, watchOtherTabs } from "./api";
+import { watchPresence } from "./lib/presence";
 import { getA11y, setA11y, applyA11y } from "./utils/a11y.js";
 import { haptic } from "./lib/haptics";
 import { useTapLock, TapButton, Spinner, showSaved } from "./lib/tapLock";
@@ -259,21 +259,17 @@ function useIsDesktop() {
 
 // When the app was last on screen, kept so a reopened app knows it has been away.
 const LAST_OPEN_KEY = "clinigram_last_open";
+const OUTSIDE_KEY = "clinigram_outside_since";
 const presenceMemory = {
   getLastOpen: () => { try { return Number(localStorage.getItem(LAST_OPEN_KEY)) || null; } catch { return null; } },
   setLastOpen: (t) => { try { localStorage.setItem(LAST_OPEN_KEY, String(t)); } catch { /* optional */ } },
-  clear: () => { try { localStorage.removeItem(LAST_OPEN_KEY); } catch { /* optional */ } },
+  getOutsideSince: () => { try { return Number(localStorage.getItem(OUTSIDE_KEY)) || null; } catch { return null; } },
+  setOutsideSince: (t) => { try { if (t) localStorage.setItem(OUTSIDE_KEY, String(t)); else localStorage.removeItem(OUTSIDE_KEY); } catch { /* optional */ } },
+  clear: () => { try { localStorage.removeItem(LAST_OPEN_KEY); localStorage.removeItem(OUTSIDE_KEY); } catch { /* optional */ } },
 };
 
-// Records today's time-in for someone who stayed signed in. The server ignores it if there is one.
-function checkIn(coords) {
-  api.post("/api/auth/check-in", coords)
-    .then((r) => { if (r?.recorded) window.dispatchEvent(new Event("fm:time-in")); })
-    .catch(() => { /* offline or not at the clinic: the next use tries again */ });
-}
-
-// Signs staff out once they have left the clinic (see lib/presence.js), and records the daily
-// time-in. A Super Admin, and a branch with no location set, are never signed out by location.
+// Signs staff out once they have left the clinic (see lib/presence.js). A Super Admin, and a branch
+// with no location set, are never signed out by location.
 function useClinicPresence(currentUser, locationsCol, onLeft) {
   const [countdown, setCountdown] = useState(null);
   const [locationOff, setLocationOff] = useState(false);
@@ -290,15 +286,14 @@ function useClinicPresence(currentUser, locationsCol, onLeft) {
     setCountdown(null);
     setLocationOff(false);
     if (!currentUser?.id || !knowBranch) return undefined;
-    if (!fenced) return watchUse(() => checkIn({ lat: null, lng: null }));
-    if (!navigator.geolocation) { setLocationOff(true); return undefined; }
+    if (!fenced) return undefined;
+    if (!navigator.geolocation) { onLeft("no_location"); return undefined; }
     return watchPresence({
       clinic: { lat: clinicLat, lng: clinicLng, radius },
       geo: navigator.geolocation,
       memory: presenceMemory,
       onCountdown: setCountdown,
-      onLeft: () => onLeft("left_building"),
-      onAtClinic: checkIn,
+      onLeft,
       onLocationOff: setLocationOff,
     });
   }, [currentUser?.id, knowBranch, fenced, clinicLat, clinicLng, radius, onLeft]);
@@ -385,22 +380,6 @@ function Stat({ icon, label, value, color, sub }) {
       </div>
       <div style={{ fontSize: 20, fontWeight: 700, color: INK }}>{value}</div>
       {sub && <div style={{ fontSize: 11.5, color: FAINT, marginTop: 2 }}>{sub}</div>}
-    </Card>
-  );
-}
-
-function LockedStat({ label, icon, color }) {
-  return (
-    <Card style={{ flex: 1, minWidth: 0 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-        <div style={{ width: 36, height: 36, borderRadius: 12, background: `${color}1A`, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: SHADOW_SOFT, flexShrink: 0 }}>
-          {icon}
-        </div>
-        <div style={{ fontSize: 12, color: MUTE, fontWeight: 600 }}>{label}</div>
-      </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 5, color: FAINT }}>
-        <Lock size={14} /><span style={{ fontSize: 13.5, fontWeight: 700 }}>Admin only</span>
-      </div>
     </Card>
   );
 }
@@ -900,7 +879,142 @@ function removeBioEnrollment(staffId) {
 }
 /* ─────────────────────────────────────────────────────────────────────────── */
 
+async function getLocation(role) {
+  if (role === "Super Admin") return { lat: null, lng: null };
+  try {
+    const pos = await new Promise((res, rej) =>
+      navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
+    );
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch { return { lat: null, lng: null }; }
+}
+
+// After the finger or face check: sign in with the saved key, at the clinic only.
+async function redeemFingerprint(staff, saved) {
+  const r = await biometricSignIn(saved, await getLocation(staff.role));
+  setToken(r.token);
+  saveBioToken(staff.id, r.bioToken);
+  return r.user;
+}
+
+// The shift, in order, then the things worth knowing. Each line is [icon, text].
+const HOW_STEPS = [
+  { title: "Start your shift", tone: TEAL_TEXT, lines: [
+    [MapPin, "Be at the clinic with your location on."],
+    [Fingerprint, "Tap your name, then use your PIN or fingerprint. That is your time-in."],
+  ] },
+  { title: "While you work", tone: TEAL_TEXT, lines: [
+    [Smartphone, "Keep the app open. It can only check where you are while it is on screen."],
+    [MapPin, "Keep location on. If it goes off, you have 30 minutes to turn it back on."],
+    [Timer, "Away from the clinic for 30 minutes? You are signed out."],
+  ] },
+  { title: "Before you leave", tone: RED_TEXT, lines: [
+    [LogOut, "Sign out: open Settings, then tap Switch user / sign out."],
+    [CalendarClock, "If you don't, your next shift may have no time-in."],
+  ] },
+];
+const HOW_SAFE = [
+  [Users, "Check your own name is showing before you record anything."],
+  [Lock, "Never share your PIN or let someone work under your name."],
+  [ShieldCheck, "On a shared phone or computer, sign out as soon as you finish."],
+];
+const HOW_HELP = [
+  ["Location is off", "Turn location on in your phone settings and allow it for this app."],
+  ["You must be at the clinic", "Move near a window or step outside for a better signal, then try again."],
+  ["Forgot your PIN, or fingerprint not working", "Ask an Admin."],
+];
+
+function HowLine({ icon: Icon, tone, children }) {
+  return (
+    <div style={{ display: "flex", gap: 11, alignItems: "flex-start", padding: "7px 0" }}>
+      <div style={{ width: 32, height: 32, borderRadius: 11, background: SURFACE, boxShadow: SHADOW_CHIP, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <Icon size={16} color={tone} aria-hidden="true" />
+      </div>
+      <div style={{ fontSize: 13.5, color: INK, lineHeight: 1.45, paddingTop: 6 }}>{children}</div>
+    </div>
+  );
+}
+
+function HowHeading({ children }) {
+  return <h3 style={{ margin: "22px 4px 10px", fontSize: 11.5, fontWeight: 800, color: MUTE, letterSpacing: "0.08em", textTransform: "uppercase" }}>{children}</h3>;
+}
+
+// On a computer the page gets a wide window with the three steps side by side. The rules live
+// here so that they apply on the sign-in screen too.
+const HOW_CSS = `
+  @media (min-width: 900px) {
+    .fm-sheet:has(.how-page) { max-width: min(1120px, 94vw) !important; max-height: 92dvh !important; margin: auto !important; border-radius: 24px !important; }
+    .how-page { zoom: 1.12; }
+    .how-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .how-steps > li { flex-direction: column; }
+    .how-steps .how-connector { display: none; }
+    .how-steps .how-body { display: flex; flex-direction: column; padding-top: 10px; }
+    .how-steps .how-body > div { flex: 1; }
+    .how-rest { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  }
+`;
+
+function HowToUse() {
+  return (
+    <div className="how-page" style={{ textAlign: "left", paddingBottom: 4 }}>
+      <style>{HOW_CSS}</style>
+      <div style={{ background: `linear-gradient(135deg, ${RED}, ${RED_TEXT})`, borderRadius: "24px 24px 24px 10px", padding: "18px 20px", boxShadow: SHADOW_CTA, display: "flex", alignItems: "center", gap: 14, color: WHITE, marginBottom: 20 }}>
+        <ClinigramMark size={46} />
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 17, lineHeight: 1.25 }}>Your shift in 3 steps</div>
+          <div style={{ fontSize: 12.5, opacity: 0.95, marginTop: 3 }}>Sign in, keep it open, sign out.</div>
+        </div>
+      </div>
+
+      <ol className="how-steps" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {HOW_STEPS.map((step, i) => (
+          <li key={step.title} style={{ display: "flex", gap: 12 }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <div aria-hidden="true" style={{ width: 34, height: 34, borderRadius: "50%", background: step.tone, boxShadow: SHADOW_CHIP, color: WHITE, fontWeight: 800, fontSize: 15, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{i + 1}</div>
+              {i < HOW_STEPS.length - 1 && <div className="how-connector" style={{ flex: 1, width: 3, borderRadius: 2, background: LINE, margin: "6px 0" }} />}
+            </div>
+            <div className="how-body" style={{ flex: 1, minWidth: 0, paddingBottom: 16 }}>
+              <Card style={{ padding: "14px 16px" }}>
+                <div style={{ fontWeight: 800, fontSize: 15, color: step.tone, marginBottom: 4 }}>{step.title}</div>
+                {step.lines.map(([icon, text]) => <HowLine key={text} icon={icon} tone={step.tone}>{text}</HowLine>)}
+              </Card>
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      <div style={{ background: INK, color: WHITE, borderRadius: "24px 24px 10px 24px", padding: "16px 18px", boxShadow: SHADOW_SOFT, display: "flex", gap: 13, alignItems: "flex-start" }}>
+        <Moon size={26} color={TEAL} aria-hidden="true" style={{ flexShrink: 0 }} />
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 14.5 }}>On night duty?</div>
+          <div style={{ fontSize: 13, lineHeight: 1.5, marginTop: 3, opacity: 0.92 }}>Use the clinic computer. Keep the app open and do not let the computer sleep. If the app cannot be reached for 30 minutes, you are signed out. Sign out before you leave in the morning.</div>
+        </div>
+      </div>
+
+      <div className="how-rest">
+      <section>
+      <HowHeading>Keep records right</HowHeading>
+      <Card style={{ padding: "10px 16px" }}>
+        {HOW_SAFE.map(([icon, text]) => <HowLine key={text} icon={icon} tone={TEAL_TEXT}>{text}</HowLine>)}
+      </Card>
+
+      </section>
+      <section>
+      <HowHeading>If you get stuck</HowHeading>
+      {HOW_HELP.map(([problem, fix]) => (
+        <Card key={problem} flat style={{ marginBottom: 8 }}>
+          <div style={{ fontWeight: 700, fontSize: 13.5, color: INK }}>{problem}</div>
+          <div style={{ fontSize: 12.5, color: MUTE, lineHeight: 1.45, marginTop: 3 }}>{fix}</div>
+        </Card>
+      ))}
+      </section>
+      </div>
+    </div>
+  );
+}
+
 function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
+  const [showHelp, setShowHelp] = useState(false);
   const active = staffList.filter((u) => u.active);
   const [showRoster, setShowRoster] = useState(false);
   const [bioUser, setBioUser] = useState(null);
@@ -928,6 +1042,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
       <div style={{ textAlign: "center", color: WHITE, fontWeight: 800, fontSize: 17, marginBottom: 2 }}>Who's on duty?</div>
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Select your name to sign in</div>
       {showRoster && <PublicRosterSheet branch={branch} onClose={() => setShowRoster(false)} />}
+      {showHelp && <Sheet title="How to use CFM" onClose={() => setShowHelp(false)}><HowToUse /></Sheet>}
       {bioError && (
         <div style={{ maxWidth: 360, margin: "-10px auto 12px", textAlign: "center", color: "rgba(255,255,255,0.95)", fontSize: 13, fontWeight: 600, background: "rgba(0,0,0,0.18)", borderRadius: 10, padding: "8px 14px" }}>
           {bioError}
@@ -936,6 +1051,9 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
         <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: SURFACE, color: RED_TEXT, border: "none", boxShadow: SHADOW_ON_RED, borderRadius: 999, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
           <CalendarDays size={17} /> View duty roster
+        </button>
+        <button type="button" onClick={() => { haptic(); setShowHelp(true); }} style={{ display: "block", margin: "-6px auto 14px", background: "none", border: "none", color: WHITE, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, padding: 8 }}>
+          How to use CFM
         </button>
         {active.map((u) => {
           const hasBio = !!getBioRecord(u.id)?.credId;
@@ -969,6 +1087,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const [bioAvailable, setBioAvailable] = useState(false);
   const [enrollPrompt, setEnrollPrompt] = useState(false);
   const [pendingUser, setPendingUser] = useState(null);
+  const [pendingBio, setPendingBio] = useState(null);
   const signingIn = useRef(false);
 
   const hasBio = !!getBioRecord(user.id)?.credId;
@@ -977,26 +1096,17 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
     isBiometricAvailable().then(setBioAvailable);
   }, []);
 
-  const getLocation = async () => {
-    if (user.role === "Super Admin") return { lat: null, lng: null };
-    try {
-      const pos = await new Promise((res, rej) =>
-        navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 0 })
-      );
-      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    } catch { return { lat: null, lng: null }; }
-  };
-
   const submit = async () => {
     if (signingIn.current) return;
     signingIn.current = true;
     setBusy(true); setError("");
     try {
-      const { lat, lng } = await getLocation();
+      const { lat, lng } = await getLocation(user.role);
       const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
       setToken(r.token);
-      saveBioToken(user.id, r.token);
+      saveBioToken(user.id, r.bioToken);
       if (bioAvailable && !hasBio) {
+        setPendingBio(r.bioToken);
         setPendingUser(r.user);
         setEnrollPrompt(true);
       } else {
@@ -1015,10 +1125,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
     try {
       const token = await triggerBiometric(user.id);
       if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
-      setToken(token);
-      const me = await checkSignIn();
-      saveBioToken(user.id, getToken());
-      onSuccess(me);
+      onSuccess(await redeemFingerprint(user, token));
     } catch (err) {
       setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
       setBusy(false);
@@ -1028,7 +1135,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const doEnroll = async () => {
     try {
       await enrollBiometric(user.id, user.name);
-      saveBioToken(user.id, getToken());
+      saveBioToken(user.id, pendingBio);
     } catch { /* user declined or not available — that's fine */ }
     setEnrollPrompt(false);
     onSuccess(pendingUser);
@@ -1179,13 +1286,10 @@ function AuthGate({ onLogin }) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
   const handleBioLogin = async (u, token) => {
-    setToken(token);
     try {
-      const me = await checkSignIn();
-      saveBioToken(u.id, getToken());
-      onLogin(me);
+      onLogin(await redeemFingerprint(u, token));
     } catch (e) {
-      setToken(null);
+      if (e.status !== 401) throw e; // e.g. not at the clinic: say so, and keep the fingerprint
       removeBioEnrollment(u.id);
       setPicked(u);
     }
@@ -1934,6 +2038,14 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
     );
   }
 
+  if (view === "howto") {
+    return (
+      <Sheet title="How to use CFM" onClose={onClose} onBack={() => setView("main")}>
+        <HowToUse />
+      </Sheet>
+    );
+  }
+
   if (view === "privacy") {
     return (
       <Sheet title="Privacy & NDPA notice" onClose={onClose} onBack={() => setView("main")}>
@@ -1973,6 +2085,7 @@ function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locations, o
           <RoleBadge role={currentUser.role} />
         </div>
       </Card>
+      <SettingsRow icon={<FileText size={16} color={TEAL} />} label="How to use CFM" onClick={() => setView("howto")} />
       <SettingsRow icon={<KeyRound size={16} color={RED} />} label="Change my PIN" onClick={() => setView("pin")} />
       {isAdmin && <SettingsRow icon={<UserCog size={16} color={TEAL} />} label="Manage staff accounts" onClick={() => setView("manageUsers")} />}
       {isAdmin && <SettingsRow icon={<Tag size={16} color={TEAL} />} label="Manage price list" onClick={() => setView("manageServices")} />}
@@ -2059,8 +2172,8 @@ function AttendanceCard({ currentUser, roster = [] }) {
   useEffect(() => {
     const load = () => api.get("/api/attendance/today").then(setRows).catch(() => {});
     load();
-    window.addEventListener("fm:time-in", load);
-    return () => window.removeEventListener("fm:time-in", load);
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    return () => clearInterval(timer);
   }, []);
 
   const fmtTime = (iso) => {
@@ -2079,7 +2192,9 @@ function AttendanceCard({ currentUser, roster = [] }) {
       </div>
       {rows.map((r) => {
         // Lateness against the person's own rostered start; fall back to the branch default (is_late) if not rostered today.
-        const duty = roster.find((x) => x.staff_id === r.staff_id && onDate(x, today) && x.start_time);
+        // Last night's shift is listed too; today's roster says nothing about it.
+        const lastNight = new Date(r.login_at).toDateString() !== new Date().toDateString();
+        const duty = lastNight ? null : roster.find((x) => x.staff_id === r.staff_id && onDate(x, today) && x.start_time);
         const late = duty ? minsLate(r.login_at, duty.start_time) > 0 : r.is_late;
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid ${LINE}` }}>
@@ -2091,7 +2206,7 @@ function AttendanceCard({ currentUser, roster = [] }) {
                 {!r.logout_at && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: TEAL_TEXT, background: "#E7F5F5", borderRadius: 5, padding: "1px 6px" }}>IN</span>}
               </div>
               <div style={{ fontSize: 11.5, color: FAINT }}>
-                {r.staff_role}{r.location_name ? ` · ${r.location_name}` : ""}{duty ? ` · ${fmtDutyTime(duty.start_time)}–${fmtDutyTime(duty.end_time)}` : ""} · In {fmtTime(r.login_at)}
+                {r.staff_role}{r.location_name ? ` · ${r.location_name}` : ""}{duty ? ` · ${fmtDutyTime(duty.start_time)}–${fmtDutyTime(duty.end_time)}` : ""} · In {lastNight ? "yesterday " : ""}{fmtTime(r.login_at)}
                 {r.logout_at ? ` · Out ${fmtTime(r.logout_at)}` : ""}
               </div>
             </div>
@@ -2112,17 +2227,11 @@ function greetingName(name) {
 const canWriteMedicalDocs = (user) => user.role === "Doctor" || user.role === "Super Admin";
 
 function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transactionsCol, staffCol, rosterCol, locations = [], summary, setTab, onSettings, currentUser, onMutate, showWaitingButton, waitingCount }) {
-  const isAdmin = isAdminTier(currentUser.role);
-  const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
   const [showLabReport, setShowLabReport] = useState(false);
   const [showMedicalReport, setShowMedicalReport] = useState(false);
   const [showPriceList, setShowPriceList] = useState(false);
   const [showRoster, setShowRoster] = useState(false);
   const [editRoster, setEditRoster] = useState(false);
-  const transactions = transactionsCol?.data || [];
-  const todayTx = transactions.filter((t) => t.date === todayISO());
-  const todayRevenue = todayTx.filter((t) => t.type === "revenue").reduce((s, t) => s + Number(t.amount), 0);
-  const todayExpense = todayTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
   const lowStock = summary?.lowStockItems || [];
   const expiring = summary?.expiringItems || [];
   const outstandingVisits = (visitsCol?.data || []).filter((v) => Number(v.outstanding_balance) > 0).sort((a, b) => Number(b.outstanding_balance) - Number(a.outstanding_balance));
@@ -2136,22 +2245,13 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
       {showRoster && !editRoster && <StaffRosterViewSheet rosterCol={rosterCol} onClose={() => setShowRoster(false)} onEdit={canEditRoster(currentUser) ? () => setEditRoster(true) : undefined} />}
       {editRoster && canEditRoster(currentUser) && <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={() => { setEditRoster(false); setShowRoster(false); }} />}
       <TopBar title={`Good day, ${greetingName(currentUser.name)}`} subtitle={`${currentUser.role} \u00b7 ${summary ? summary.label : ""}`} onSettings={onSettings} />
-      <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 8 }}>
-        {isAdmin
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" value={fmtNaira(summary?.revenue)} sub="this week" />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" value={fmtNaira(todayRevenue)} sub="today" />
-          : <LockedStat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" />}
-        {isAdmin
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(todayExpense)} sub="today" />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />}
-      </div>
-      <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+
+      <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 14 }}>
         <Stat icon={<Users size={15} color={RED} />} color={RED} label="New patients" value={summary?.newPatients ?? "\u2014"} sub="this week" />
         <Stat icon={<Package size={15} color={TEAL} />} color={TEAL} label="Low stock" value={lowStock.length} sub="items need reorder" />
       </div>
+
+      <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
 
       <div style={{ fontSize: 14, fontWeight: 700, color: RED_TEXT, marginBottom: 8 }}>Quick actions</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -2171,8 +2271,6 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
         <QuickAction small icon={<Tag size={16} />} label="Price list" onClick={() => { haptic(); setShowPriceList(true); }} tone="ink" />
         <QuickAction small icon={<Users size={16} />} label="Staff roster" onClick={() => { haptic(); setShowRoster(true); }} tone="ink" />
       </div>
-
-      <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
 
       {activeVisitId && (
         <VisitDetailSheet
@@ -2482,7 +2580,7 @@ function RosterBrowser({ roster, showAttendance = false }) {
     return () => { live = false; };
   }, [withAttendance]);
   const dayRoster = roster.filter((r) => onDate(r, date)).sort(byStart);
-  const att = (id) => attendance.find((a) => a.staff_id === id);
+  const att = (id) => attendance.find((a) => a.staff_id === id && new Date(a.login_at).toDateString() === new Date().toDateString());
   return (
     <>
       <ViewToggle view={view} setView={setView} />
@@ -2780,6 +2878,8 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
 
   const lowStock = summary?.lowStockItems || [];
   const expiring = summary?.expiringItems || [];
+  const [showExpiring, setShowExpiring] = useState(false);
+  const [showLow, setShowLow] = useState(false);
 
   return (
     <div style={{ padding: "0 16px calc(160px + env(safe-area-inset-bottom, 0px))" }}>
@@ -2796,24 +2896,36 @@ function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
 
         {expiring.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><CalendarClock size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Expiring soon</div></div>
+            <button type="button" aria-expanded={showExpiring} onClick={() => setShowExpiring((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+              <CalendarClock size={16} color={RED} /><span style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Expiring soon</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 700, color: RED_TEXT }}>{expiring.length}</span>
+              <ChevronRight size={16} color={FAINT} style={{ transform: showExpiring ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            </button>
+            {showExpiring && <div style={{ marginTop: 8 }}>
             {expiring.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
                 <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.daysLeft < 0 ? "Expired: pull from shelf" : `${i.daysLeft}d left`}</span>
               </div>
             ))}
             {expiring.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{expiring.length - 4} more</div>}
+            </div>}
           </Card>
         )}
         {lowStock.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><AlertTriangle size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Low stock alert</div></div>
+            <button type="button" aria-expanded={showLow} onClick={() => setShowLow((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+              <AlertTriangle size={16} color={RED} /><span style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Low stock alert</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 700, color: RED_TEXT }}>{lowStock.length}</span>
+              <ChevronRight size={16} color={FAINT} style={{ transform: showLow ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            </button>
+            {showLow && <div style={{ marginTop: 8 }}>
             {lowStock.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
                 <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.quantity} {i.unit} left</span>
               </div>
             ))}
             {lowStock.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{lowStock.length - 4} more</div>}
+            </div>}
           </Card>
         )}
         {filtered.length === 0 ? (
@@ -2976,7 +3088,8 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
 
 function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol, summary, currentUser }) {
   const isAdmin = isAdminTier(currentUser.role);
-  const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
+  const seesWeek = currentUser.role === "Super Admin";
+  const canLogExpense = can(currentUser, "money.expense");
   const { data: transactions, create, remove } = transactionsCol;
   const [filter, setFilter] = useState("all");
   const [sheet, setSheet] = useState(false);
@@ -2986,6 +3099,8 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ type: "revenue", category: "Consultation", amount: "", date: todayISO(), note: "", paymentMethod: "cash" });
+
+  const todaysTotal = (type) => transactions.filter((t) => t.type === type && String(t.date).slice(0, 10) === todayISO()).reduce((s, t) => s + Number(t.amount), 0);
 
   const sorted = [...transactions].sort((a, b) => new Date(b.date) - new Date(a.date));
   const filtered = filter === "all" ? sorted : sorted.filter((t) => t.type === filter);
@@ -3025,35 +3140,21 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
     return <Icon size={16} />;
   };
 
-  const todayTx = transactions.filter((t) => t.date === todayISO());
-  const todayRevenue = todayTx.filter((t) => t.type === "revenue").reduce((s, t) => s + Number(t.amount), 0);
-  const todayExpense = todayTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
-
-  const topBarSubtitle = isAdmin && summary
+  const topBarSubtitle = seesWeek && summary
     ? `Net this week: ${fmtNaira(summary.netPosition)}`
-    : canSeeDailyRevenue
-    ? `Today's revenue: ${fmtNaira(todayRevenue)} · expenses: ${fmtNaira(todayExpense)}`
     : "Log consultation, procedure & other fees";
 
   return (
     <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Revenue & Expenditure" subtitle={topBarSubtitle} />
       <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 10 }}>
-        {isAdmin
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (wk)" value={fmtNaira(summary?.revenue)} />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (today)" value={fmtNaira(todayRevenue)} />
-          : <LockedStat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (wk)" />}
-        {isAdmin
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (today)" value={fmtNaira(todayExpense)} />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />}
+        <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label={seesWeek ? "Revenue (wk)" : "Revenue today"} value={fmtNaira(seesWeek ? summary?.revenue : todaysTotal("revenue"))} />
+        <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label={seesWeek ? "Expenditure (wk)" : "Expenditure today"} value={fmtNaira(seesWeek ? summary?.expenditure : todaysTotal("expense"))} />
       </div>
 
       {canLog && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         <button className="neu-press" onClick={() => openAdd("revenue")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: TEAL_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
-        <button className="neu-press" onClick={() => openAdd("expense")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: RED_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
+        {canLogExpense && <button className="neu-press" onClick={() => openAdd("expense")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: RED_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>}
       </div>}
       {canLog && <button className="neu-press" onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 14, background: SURFACE, boxShadow: SHADOW_SOFT, color: INK, border: "none", borderRadius: 999, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>}
 
@@ -4373,11 +4474,12 @@ function MedicalReportSheet({ onClose }) {
 
 /* ----------------------------- Report ----------------------------- */
 
-function Report({ currentUser, ready }) {
-  const isAdmin = isAdminTier(currentUser.role);
+function Report({ currentUser, ready, active }) {
+  const seesTotals = isAdminTier(currentUser.role);
   const [periodType, setPeriodType] = useState("week");
   const [offset, setOffset] = useState(0);
-  const { summary } = useSummary(periodType, offset, ready);
+  const { summary, refresh } = useSummary(periodType, offset, ready);
+  useEffect(() => { if (active) refresh(); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   const periodCount = periodType === "month" ? 12 : periodType === "year" ? 5 : 8;
   const options = Array.from({ length: periodCount }, (_, i) => i);
 
@@ -4413,23 +4515,23 @@ function Report({ currentUser, ready }) {
 
       <Card style={{ marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT }}>Summary</div></div>
-        {isAdmin ? <Row label="Total revenue" value={fmtNaira(summary.revenue)} color={TEAL} /> : <LockedRow label="Total revenue" />}
+        {seesTotals ? <Row label="Total revenue" value={fmtNaira(summary.revenue)} color={TEAL} /> : <LockedRow label="Total revenue" />}
         <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} />
-        {isAdmin ? <Row label="Net position" value={fmtNaira(summary.netPosition)} color={summary.netPosition >= 0 ? TEAL : RED} bold /> : <LockedRow label="Net position" />}
+        {seesTotals ? <Row label="Net position" value={fmtNaira(summary.netPosition)} color={summary.netPosition >= 0 ? TEAL : RED} bold /> : <LockedRow label="Net position" />}
         <Row label="New patient folders" value={summary.newPatients} />
         <Row label="Items needing reorder" value={summary.lowStockItems.length} color={summary.lowStockItems.length ? RED : undefined} />
         <Row label="Items expiring/expired" value={summary.expiringItems.length} color={summary.expiringItems.length ? RED : undefined} />
         <Row label="Cash reconciliations logged" value={summary.reconciliationsCount} />
-        {isAdmin && summary.reconciliationsCount > 0 && <Row label="Total cash variance" value={fmtNaira(summary.totalVariance)} color={Number(summary.totalVariance) === 0 ? TEAL : RED} />}
+        {seesTotals && summary.reconciliationsCount > 0 && <Row label="Total cash variance" value={fmtNaira(summary.totalVariance)} color={Number(summary.totalVariance) === 0 ? TEAL : RED} />}
       </Card>
 
-      {isAdmin && summary.revenueByCategory && summary.revenueByCategory.length > 0 && (
+      {seesTotals && summary.revenueByCategory && summary.revenueByCategory.length > 0 && (
         <Card style={{ marginBottom: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 14, color: TEAL_TEXT, marginBottom: 8 }}>Revenue breakdown</div>
           {summary.revenueByCategory.map((r) => <Row key={r.cat} label={r.cat} value={fmtNaira(r.total)} />)}
         </Card>
       )}
-      {!isAdmin && (
+      {!seesTotals && (
         <Card style={{ marginBottom: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 14, color: TEAL_TEXT, marginBottom: 8 }}>Revenue breakdown</div>
           <LockedRow label="Visible to Admin only" />
@@ -4449,10 +4551,11 @@ function Report({ currentUser, ready }) {
 }
 
 // What Admins and Super Admins get in place of Report.
-function ExecutiveReports({ ready, transactions }) {
+function ExecutiveReports({ ready, transactions, active }) {
   const [periodType, setPeriodType] = useState("week");
   const [offset, setOffset] = useState(0);
-  const { summary } = useSummary(periodType, offset, ready);
+  const { summary, refresh } = useSummary(periodType, offset, ready);
+  useEffect(() => { if (active) refresh(); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   // While a newly picked period loads, `summary` still holds the previous one.
   const current = summary && summary.period === periodType && summary.offset === offset;
   const periodCount = periodType === "month" ? 12 : periodType === "year" ? 5 : 8;
@@ -4591,6 +4694,9 @@ export default function App() {
     return () => { clearInterval(timer); window.removeEventListener("online", resume); };
   }, [resumeFailed, resume]);
 
+  useEffect(() => { bindSession(currentUser?.id); }, [currentUser?.id]);
+  useEffect(() => watchOtherTabs(), []);
+
   const ready = !!currentUser;
 
   const inventoryCol = useApiCollection("/api/inventory", { enabled: ready });
@@ -4619,6 +4725,18 @@ export default function App() {
     inventoryCol.refresh(); transactionsCol.refresh(); reconciliationsCol.refresh(); refreshSummary();
   };
 
+  // Money entered on other phones: fetch it on opening Home or Finance, and keep it fresh there.
+  const refreshMoney = useRef(() => {});
+  refreshMoney.current = () => { transactionsCol.refresh(); reconciliationsCol.refresh(); refreshSummary(); };
+  useEffect(() => {
+    if (!ready || !["dashboard", "finance", "report"].includes(tab)) return undefined;
+    const update = () => { if (document.visibilityState === "visible") refreshMoney.current(); };
+    update();
+    const timer = setInterval(update, 60000);
+    document.addEventListener("visibilitychange", update);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", update); };
+  }, [ready, tab]);
+
   // Pull-to-refresh: fires refreshAllAfterMutation when user drags down from top
   const { pull, refreshing } = usePullToRefresh(refreshAllAfterMutation);
 
@@ -4629,14 +4747,25 @@ export default function App() {
     visitsCol.refresh(); auditCol.refresh(); refreshSummary();
   };
 
-  const handleLogin = (user) => { setSignedOutNotice(""); setCurrentUser(user); };
-  // reason is "left_building" for the automatic sign-out (a button press passes its click event).
-  const handleLogout = useCallback(async (reason) => {
-    const leftBuilding = reason === "left_building";
-    try { await api.post("/api/auth/logout", leftBuilding ? { reason } : {}); } catch { /* best-effort */ }
+  const handleLogin = (user) => { presenceMemory.clear(); setSignedOutNotice(""); setCurrentUser(user); };
+  // reason is "left_building", "app_closed" or "no_location" for an automatic sign-out (a button press passes its click event).
+  const handleLogout = useCallback(async (reason, secondsAgo) => {
+    const automatic = ["left_building", "app_closed", "no_location"].includes(reason);
+    try { await api.post("/api/auth/logout", automatic ? { reason, secondsAgo } : {}); } catch { /* best-effort */ }
     setToken(null); forgetSignedInData(); setCurrentUser(null); setTab("dashboard"); setShowSettings(false);
-    if (leftBuilding) setSignedOutNotice("You were signed out because you left the clinic.");
+    if (automatic) setSignedOutNotice(reason === "no_location" ? "You were signed out because your location could not be read. Turn location on to sign in." : "You were signed out because you left the clinic.");
   }, []);
+
+  // Tells the server the app is still here (see /api/auth/here). Runs in a background tab too.
+  useEffect(() => {
+    if (!currentUser?.id || currentUser.role === "Super Admin") return undefined;
+    const ping = () => { api.post("/api/auth/here", {}).catch(() => {}); };
+    const onShow = () => { if (!document.hidden) ping(); };
+    ping();
+    const timer = setInterval(ping, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onShow); };
+  }, [currentUser?.id, currentUser?.role]);
 
   const { countdown: geofenceCountdown, locationOff } = useClinicPresence(currentUser, locationsCol, handleLogout);
   const showPresenceBar = geofenceCountdown !== null || locationOff;
@@ -4760,7 +4889,7 @@ export default function App() {
           <AlertTriangle size={17} style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>
             {geofenceCountdown === null ? (
-              "Location is off. Please turn it on while you are signed in."
+              "Location is off. Turn it on, or you will be signed out within 30 minutes."
             ) : geofenceCountdown === 0 ? (
               "Checking your location before signing you out..."
             ) : (
@@ -4811,8 +4940,8 @@ export default function App() {
           </div>
           <div hidden={tab !== "report"}>
             {isAdminTier(currentUser.role)
-              ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} />
-              : <Report currentUser={currentUser} ready={ready} />}
+              ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} active={tab === "report"} />
+              : <Report currentUser={currentUser} ready={ready} active={tab === "report"} />}
           </div>
 
           <BottomNav tab={tab} setTab={setTab} role={currentUser.role} />
