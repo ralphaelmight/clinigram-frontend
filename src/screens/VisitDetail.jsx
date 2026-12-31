@@ -212,7 +212,7 @@ export function VisitDetailSheet({ visitId, inventory, services, onClose, onMuta
         <Row label="Outstanding balance" value={fmtNaira(visit.outstanding_balance)} color={Number(visit.outstanding_balance) > 0 ? RED : TEAL} bold />
       </Card>
 
-      {isOpen && canPay && (
+      {(isOpen || Number(visit.outstanding_balance) > 0) && canPay && (
         <Field label="Record payment">
           <div style={{ display: "flex", gap: 8 }}>
             <Input aria-label="Payment amount" type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="Amount" style={{ flex: 2 }} />
@@ -256,7 +256,7 @@ export function VisitDetailSheet({ visitId, inventory, services, onClose, onMuta
             </div>
           ) : (
             <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>
-              Has the patient paid in full? Visits should be left open if payment is still expected — you won't be able to add charges or payments after closing.
+              Has the patient paid in full? Visits should be left open if payment is still expected — you won't be able to add charges after closing.
             </div>
           )}
           {Number(visit.outstanding_balance) > 0 && (
