@@ -1,15 +1,16 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { CalendarDays } from "lucide-react";
 import { RED, RED_TEXT, TEAL, TEAL_TEXT, WHITE, SURFACE, MUTE, FAINT, SHADOW_CHIP, isAdminTier, fmtNaira, fmtDate, todayISO, useSummary, TopBar, Card, SkeletonList, inputStyle, Row, LockedRow } from "../ui.jsx";
 import { MoneyHead, MoneyBreakdown } from "../components/Money.jsx";
 
 /* ----------------------------- Report ----------------------------- */
 
-export function Report({ currentUser, ready }) {
+export function Report({ currentUser, ready, active }) {
   const isAdmin = isAdminTier(currentUser.role);
   const [periodType, setPeriodType] = useState("week");
   const [offset, setOffset] = useState(0);
-  const { summary } = useSummary(periodType, offset, ready);
+  const { summary, refresh } = useSummary(periodType, offset, ready);
+  useEffect(() => { if (active) refresh(); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   const periodCount = periodType === "month" ? 12 : periodType === "year" ? 5 : 8;
   const options = Array.from({ length: periodCount }, (_, i) => i);
 
@@ -81,10 +82,11 @@ export function Report({ currentUser, ready }) {
 }
 
 // What Admins and Super Admins get in place of Report.
-export function ExecutiveReports({ ready, transactions }) {
+export function ExecutiveReports({ ready, transactions, active }) {
   const [periodType, setPeriodType] = useState("week");
   const [offset, setOffset] = useState(0);
-  const { summary } = useSummary(periodType, offset, ready);
+  const { summary, refresh } = useSummary(periodType, offset, ready);
+  useEffect(() => { if (active) refresh(); }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   // While a newly picked period loads, `summary` still holds the previous one.
   const current = summary && summary.period === periodType && summary.offset === offset;
   const periodCount = periodType === "month" ? 12 : periodType === "year" ? 5 : 8;

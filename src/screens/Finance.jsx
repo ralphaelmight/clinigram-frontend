@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { History, Banknote, Wallet, Plus, X, TrendingUp, TrendingDown, Trash2, Pill, Stethoscope, BedDouble, FlaskConical, Receipt, Save, FileText, Activity, Link2 } from "lucide-react";
 import { api } from "../api";
-import { RED, RED_TEXT, TEAL, TEAL_TEXT, MUTE, FAINT, fmtNaira, fmtDate, Card, Sheet, Field, Input, TextArea, PrimaryButton, GhostButton, ErrorBanner, EmptyState, Row, WHITE, INK, SURFACE, LINE, SHADOW_SOFT, SHADOW_CHIP, REVENUE_CATEGORIES, EXPENSE_CATEGORIES, isAdminTier, todayISO, TopBar, Stat, LockedStat, useMore, inputStyle, Select } from "../ui.jsx";
+import { RED, RED_TEXT, TEAL, TEAL_TEXT, MUTE, FAINT, fmtNaira, fmtDate, Card, Sheet, Field, Input, TextArea, PrimaryButton, GhostButton, ErrorBanner, EmptyState, Row, WHITE, INK, SURFACE, LINE, SHADOW_SOFT, SHADOW_CHIP, REVENUE_CATEGORIES, EXPENSE_CATEGORIES, isAdminTier, todayISO, TopBar, Stat, useMore, inputStyle, Select } from "../ui.jsx";
 import { TapButton } from "../lib/tapLock";
 import { can } from "../utils/roles";
 import { usePatientMatches } from "../lib/patients";
@@ -89,7 +89,8 @@ function CashReconciliationSheet({ reconciliationsCol, onClose }) {
 
 export function Finance({ transactionsCol, servicesCol, reconciliationsCol, summary, currentUser }) {
   const isAdmin = isAdminTier(currentUser.role);
-  const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
+  const seesWeek = currentUser.role === "Super Admin";
+  const canLogExpense = can(currentUser, "money.expense");
   const { data: transactions, create, remove } = transactionsCol;
   const [filter, setFilter] = useState("all");
   const [sheet, setSheet] = useState(false);
@@ -136,35 +137,23 @@ export function Finance({ transactionsCol, servicesCol, reconciliationsCol, summ
     return <Icon size={16} />;
   };
 
-  const todayTx = transactions.filter((t) => t.date === todayISO());
-  const todayRevenue = todayTx.filter((t) => t.type === "revenue").reduce((s, t) => s + Number(t.amount), 0);
-  const todayExpense = todayTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
+  const todaysTotal = (type) => transactions.filter((t) => t.type === type && String(t.date).slice(0, 10) === todayISO()).reduce((s, t) => s + Number(t.amount), 0);
 
-  const topBarSubtitle = isAdmin && summary
+  const topBarSubtitle = seesWeek && summary
     ? `Net this week: ${fmtNaira(summary.netPosition)}`
-    : canSeeDailyRevenue
-    ? `Today's revenue: ${fmtNaira(todayRevenue)} · expenses: ${fmtNaira(todayExpense)}`
     : "Log consultation, procedure & other fees";
 
   return (
     <div style={{ padding: "0 16px calc(96px + env(safe-area-inset-bottom, 0px))" }}>
       <TopBar title="Revenue & Expenditure" subtitle={topBarSubtitle} />
       <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 10 }}>
-        {isAdmin
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (wk)" value={fmtNaira(summary?.revenue)} />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (today)" value={fmtNaira(todayRevenue)} />
-          : <LockedStat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue (wk)" />}
-        {isAdmin
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (today)" value={fmtNaira(todayExpense)} />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />}
+        <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label={seesWeek ? "Revenue (wk)" : "Revenue today"} value={fmtNaira(seesWeek ? summary?.revenue : todaysTotal("revenue"))} />
+        <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label={seesWeek ? "Expenditure (wk)" : "Expenditure today"} value={fmtNaira(seesWeek ? summary?.expenditure : todaysTotal("expense"))} />
       </div>
 
       {canLog && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         <button className="neu-press" onClick={() => openAdd("revenue")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: TEAL_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Revenue</button>
-        <button className="neu-press" onClick={() => openAdd("expense")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: RED_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>
+        {canLogExpense && <button className="neu-press" onClick={() => openAdd("expense")} style={{ flex: 1, background: SURFACE, boxShadow: SHADOW_SOFT, color: RED_TEXT, border: "none", borderRadius: 999, padding: "11px 0", fontWeight: 700, fontSize: 13.5, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Plus size={15} /> Expense</button>}
       </div>}
       {canLog && <button className="neu-press" onClick={() => setShowReconcile(true)} style={{ width: "100%", marginBottom: 14, background: SURFACE, boxShadow: SHADOW_SOFT, color: INK, border: "none", borderRadius: 999, padding: "10px 0", fontWeight: 700, fontSize: 13, cursor: "pointer", display: "flex", justifyContent: "center", gap: 6 }}><Banknote size={15} color={RED} /> Daily cash reconciliation</button>}
 

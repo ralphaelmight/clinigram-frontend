@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { Trash2, ChevronRight, Save, UserPlus, Power, RotateCcw, Plus, Tag, X, LayoutDashboard, CalendarDays, ShieldCheck, Download, ScrollText, Eraser, KeyRound, LogOut, UserCog, FileText, Type, Contrast, Fingerprint } from "lucide-react";
 import { ROLE_OPTIONS, Input, Select, RED, TEAL, MUTE, RED_TEXT, TEAL_TEXT, FAINT, LINE, isAdminTier, SkeletonList, Field, inputStyle, PrimaryButton, GhostButton, CLINICAL_ROLES, Sheet, ToggleRow, ErrorBanner, RoleBadge, Avatar, MatronBadge, INK, SERVICE_CATEGORIES, fmtNaira, EmptyState, canEditRoster, todayISO, Card, TextArea, fmtDateTime, useMore, SearchBar } from "../ui.jsx";
+import HowToUse from "../components/HowToUse.jsx";
 import { api, getToken, noteSignedOut, getDeviceCode, setDeviceCode, setToken } from "../api";
 import { TapButton, showSaved } from "../lib/tapLock";
 import { getBioRecord, removeBioEnrollment } from "../lib/biometric";
@@ -650,6 +651,14 @@ export function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locat
     } catch (e) { setPinError(e.message); }
   };
 
+  if (view === "howto") {
+    return (
+      <Sheet title="How to use CFM" onClose={onClose} onBack={() => setView("main")}>
+        <HowToUse />
+      </Sheet>
+    );
+  }
+
   if (view === "manageUsers") return <ManageUsers staffCol={staffCol} currentUser={currentUser} onClose={onClose} locations={locations} />;
   if (view === "manageServices") return <ManageServices servicesCol={servicesCol} inventoryCol={inventoryCol} onClose={onClose} />;
   if (view === "manageRoster" && canEditRoster(currentUser)) return <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={onClose} />;
@@ -808,6 +817,7 @@ export function SettingsSheet({ onClose, currentUser, staffCol, rosterCol, locat
       {canEditRoster(currentUser) && <SettingsRow icon={<CalendarDays size={16} color={TEAL} />} label="Manage duty roster" onClick={() => setView("manageRoster")} />}
       {currentUser.role === "Super Admin" && <SettingsRow icon={<LayoutDashboard size={16} color={TEAL} />} label="Manage branches" onClick={() => setView("manageBranches")} />}
       {bioOn && <SettingsRow icon={<Fingerprint size={16} color={RED} />} label="Turn off fingerprint sign-in here" onClick={turnOffBio} />}
+      <SettingsRow icon={<FileText size={16} color={TEAL} />} label="How to use CFM" onClick={() => setView("howto")} />
       <SettingsRow icon={<ShieldCheck size={16} color={TEAL} />} label="Privacy & NDPA notice" onClick={() => setView("privacy")} />
       {isAdmin && <SettingsRow icon={<ScrollText size={16} color={RED} />} label="Audit log" onClick={() => setView("audit")} />}
       {isAdmin && <SettingsRow icon={<Download size={16} color={TEAL} />} label={exporting ? "Exporting..." : "Export all data (.json)"} onClick={exportData} />}

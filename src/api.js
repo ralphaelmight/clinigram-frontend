@@ -21,6 +21,32 @@ export function setToken(token) {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+// The sign-in is shared by every open tab and by the installed app on the same device, but each
+// screen shows its own person. If they stop matching, reload before anything is saved under the
+// wrong name.
+let shownUserId = null;
+export function bindSession(userId) {
+  shownUserId = userId || null;
+}
+function tokenUserId(token) {
+  try { return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).id || null; } catch { return null; }
+}
+export function sessionMatches(token = getToken()) {
+  return !shownUserId || (!!token && tokenUserId(token) === shownUserId);
+}
+function requireSameUser(token) {
+  if (!token || sessionMatches(token)) return;
+  window.location.reload();
+  throw new Error("Someone else has signed in on this device. Reloading...");
+}
+export function watchOtherTabs() {
+  const onStorage = (e) => {
+    if ((e.key === TOKEN_KEY || e.key === null) && !sessionMatches()) window.location.reload();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
 // The server marks a refusal with signedOut when this sign-in is no longer good (account
 // deactivated or deleted, or session expired). A wrong PIN is not marked. The token comparison
 // means this fires once, and a late reply for an old sign-in can't sign out a newer one.
@@ -84,6 +110,7 @@ function request(method, path, body) {
 async function send(method, path, body) {
   const headers = { "Content-Type": "application/json", ...deviceHeader() };
   const token = getToken();
+  requireSameUser(token);
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const url = `${BASE_URL}${path}`;
@@ -118,6 +145,7 @@ export async function checkSignIn() {
   return user;
 }
 
+
 export const api = {
   get: (path) => request("GET", path),
   post: (path, body) => request("POST", path, body),
@@ -128,6 +156,7 @@ export const api = {
 export async function postForBlob(path, body) {
   const headers = { "Content-Type": "application/json" };
   const token = getToken();
+  requireSameUser(token);
   if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${BASE_URL}${path}`, {

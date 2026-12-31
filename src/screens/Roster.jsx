@@ -187,7 +187,7 @@ function RosterBrowser({ roster, showAttendance = false }) {
     return () => { live = false; };
   }, [withAttendance]);
   const dayRoster = roster.filter((r) => onDate(r, date)).sort(byStart);
-  const att = (id) => attendance.find((a) => a.staff_id === id);
+  const att = (id) => attendance.find((a) => a.staff_id === id && new Date(a.login_at).toDateString() === new Date().toDateString());
   return (
     <>
       <ViewToggle view={view} setView={setView} />

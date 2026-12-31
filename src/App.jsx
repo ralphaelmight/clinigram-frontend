@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { LayoutDashboard, Package, Wallet, Users, FileBarChart, Stethoscope, Armchair, Settings, LogOut, ShieldCheck, ChevronRight, CalendarDays, Fingerprint, Lock, ArrowLeft, WifiOff, CalendarClock, TrendingUp, TrendingDown, ScrollText, FileText, Tag, AlertTriangle } from "lucide-react";
-import { api, setToken, saveDeviceTrust, getDeviceTrust, setDeviceCode, getToken, checkSignIn } from "./api";
-import { watchPresence, watchUse } from "./lib/presence";
-import { presenceMemory, isAdminTier, RED_TEXT, TEAL, SURFACE, FAINT, SHADOW_CARD, SHADOW_SOFT, SHADOW_INSET, RED, WHITE, INK, PAGE_BG, SUBTLE, MUTE, SHADOW_CTA, ClinigramMark, RoleBadge, Avatar, Field, Input, PrimaryButton, SHADOW_ON_RED, SHADOW_CHIP, GhostButton, TextArea, TEAL_TEXT, LINE, todayISO, Card, onDate, fmtDutyTime, minsLate, canEditRoster, canGenerateResults, fmtNaira, TopBar, Stat, LockedStat, canWriteMedicalDocs, forgetSignedInData, useApiCollection, useSummary, Shell } from "./ui.jsx";
+import { api, setToken, saveDeviceTrust, getDeviceTrust, setDeviceCode, getToken, checkSignIn, bindSession, watchOtherTabs } from "./api";
+import { watchPresence } from "./lib/presence";
+import HowToUse from "./components/HowToUse.jsx";
+import { presenceMemory, isAdminTier, RED_TEXT, TEAL, SURFACE, FAINT, SHADOW_CARD, SHADOW_SOFT, SHADOW_INSET, RED, WHITE, INK, PAGE_BG, SUBTLE, MUTE, SHADOW_CTA, ClinigramMark, RoleBadge, Avatar, Field, Input, PrimaryButton, SHADOW_ON_RED, SHADOW_CHIP, GhostButton, TextArea, TEAL_TEXT, LINE, todayISO, Card, onDate, fmtDutyTime, minsLate, canEditRoster, canGenerateResults, fmtNaira, TopBar, Stat, canWriteMedicalDocs, Sheet, forgetSignedInData, useApiCollection, useSummary, Shell } from "./ui.jsx";
 import { can } from "./utils/roles";
 import { haptic } from "./lib/haptics";
 import { canViewClinical, WaitingRoom, WaitingConsult, useWaitingRoom } from "./components/Clinical.jsx";
@@ -46,15 +47,8 @@ function useIsDesktop() {
   return isDesktop;
 }
 
-// Records today's time-in for someone who stayed signed in. The server ignores it if there is one.
-function checkIn(coords) {
-  api.post("/api/auth/check-in", coords)
-    .then((r) => { if (r?.recorded) window.dispatchEvent(new Event("fm:time-in")); })
-    .catch(() => { /* offline or not at the clinic: the next use tries again */ });
-}
-
-// Signs staff out once they have left the clinic (see lib/presence.js), and records the daily
-// time-in. A Super Admin, and a branch with no location set, are never signed out by location.
+// Signs staff out once they have left the clinic (see lib/presence.js). A Super Admin, and a branch
+// with no location set, are never signed out by location.
 function useClinicPresence(currentUser, locationsCol, onLeft) {
   const [countdown, setCountdown] = useState(null);
   const [locationOff, setLocationOff] = useState(false);
@@ -71,15 +65,14 @@ function useClinicPresence(currentUser, locationsCol, onLeft) {
     setCountdown(null);
     setLocationOff(false);
     if (!currentUser?.id || !knowBranch) return undefined;
-    if (!fenced) return watchUse(() => checkIn({ lat: null, lng: null }));
-    if (!navigator.geolocation) { setLocationOff(true); return undefined; }
+    if (!fenced) return undefined;
+    if (!navigator.geolocation) { onLeft("no_location"); return undefined; }
     return watchPresence({
       clinic: { lat: clinicLat, lng: clinicLng, radius },
       geo: navigator.geolocation,
       memory: presenceMemory,
       onCountdown: setCountdown,
-      onLeft: () => onLeft("left_building"),
-      onAtClinic: checkIn,
+      onLeft,
       onLocationOff: setLocationOff,
     });
   }, [currentUser?.id, knowBranch, fenced, clinicLat, clinicLng, radius, onLeft]);
@@ -279,6 +272,7 @@ const biometricError = (err) => (err.name === "NotAllowedError" ? "Biometric can
 function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
   const active = staffList.filter((u) => u.active);
   const [showRoster, setShowRoster] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [bioUser, setBioUser] = useState(null);
   const [bioError, setBioError] = useState("");
 
@@ -306,6 +300,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
       <div style={{ textAlign: "center", color: WHITE, fontWeight: 800, fontSize: 17, marginBottom: 2 }}>Who's on duty?</div>
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Select your name to sign in</div>
       {showRoster && <PublicRosterSheet branch={branch} onClose={() => setShowRoster(false)} />}
+      {showHelp && <Sheet title="How to use CFM" onClose={() => setShowHelp(false)}><HowToUse /></Sheet>}
       {bioError && (
         <div style={{ maxWidth: 360, margin: "-10px auto 12px", textAlign: "center", color: "rgba(255,255,255,0.95)", fontSize: 13, fontWeight: 600, background: "rgba(0,0,0,0.18)", borderRadius: 10, padding: "8px 14px" }}>
           {bioError}
@@ -314,6 +309,9 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
         <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: SURFACE, color: RED_TEXT, border: "none", boxShadow: SHADOW_ON_RED, borderRadius: 999, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
           <CalendarDays size={17} /> View duty roster
+        </button>
+        <button type="button" onClick={() => { haptic(); setShowHelp(true); }} style={{ display: "block", margin: "-6px auto 14px", background: "none", border: "none", color: WHITE, textDecoration: "underline", cursor: "pointer", fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, padding: 8 }}>
+          How to use CFM
         </button>
         {active.map((u) => {
           const hasBio = !!getBioRecord(u.id)?.credId;
@@ -565,8 +563,8 @@ function AttendanceCard({ currentUser, roster = [] }) {
   useEffect(() => {
     const load = () => api.get("/api/attendance/today").then(setRows).catch(() => {});
     load();
-    window.addEventListener("fm:time-in", load);
-    return () => window.removeEventListener("fm:time-in", load);
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    return () => clearInterval(timer);
   }, []);
 
   const fmtTime = (iso) => {
@@ -585,7 +583,9 @@ function AttendanceCard({ currentUser, roster = [] }) {
       </div>
       {rows.map((r) => {
         // Lateness against the person's own rostered start; fall back to the branch default (is_late) if not rostered today.
-        const duty = roster.find((x) => x.staff_id === r.staff_id && onDate(x, today) && x.start_time);
+        // Last night's shift is listed too; today's roster says nothing about it.
+        const lastNight = new Date(r.login_at).toDateString() !== new Date().toDateString();
+        const duty = lastNight ? null : roster.find((x) => x.staff_id === r.staff_id && onDate(x, today) && x.start_time);
         const late = duty ? minsLate(r.login_at, duty.start_time) > 0 : r.is_late;
         return (
           <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid ${LINE}` }}>
@@ -597,7 +597,7 @@ function AttendanceCard({ currentUser, roster = [] }) {
                 {!r.logout_at && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: TEAL_TEXT, background: "#E7F5F5", borderRadius: 5, padding: "1px 6px" }}>IN</span>}
               </div>
               <div style={{ fontSize: 11.5, color: FAINT }}>
-                {r.staff_role}{r.location_name ? ` · ${r.location_name}` : ""}{duty ? ` · ${fmtDutyTime(duty.start_time)}–${fmtDutyTime(duty.end_time)}` : ""} · In {fmtTime(r.login_at)}
+                {r.staff_role}{r.location_name ? ` · ${r.location_name}` : ""}{duty ? ` · ${fmtDutyTime(duty.start_time)}–${fmtDutyTime(duty.end_time)}` : ""} · In {lastNight ? "yesterday " : ""}{fmtTime(r.login_at)}
                 {r.logout_at ? ` · Out ${fmtTime(r.logout_at)}` : ""}
               </div>
             </div>
@@ -617,17 +617,11 @@ function greetingName(name) {
 }
 
 function Dashboard({ servicesCol, transactionsCol, staffCol, rosterCol, summary, setTab, onSettings, currentUser, showWaitingButton, waitingCount }) {
-  const isAdmin = isAdminTier(currentUser.role);
-  const canSeeDailyRevenue = isAdmin || currentUser.role === "Nurse";
   const [showLabReport, setShowLabReport] = useState(false);
   const [showMedicalReport, setShowMedicalReport] = useState(false);
   const [showPriceList, setShowPriceList] = useState(false);
   const [showRoster, setShowRoster] = useState(false);
   const [editRoster, setEditRoster] = useState(false);
-  const transactions = transactionsCol?.data || [];
-  const todayTx = transactions.filter((t) => t.date === todayISO());
-  const todayRevenue = todayTx.filter((t) => t.type === "revenue").reduce((s, t) => s + Number(t.amount), 0);
-  const todayExpense = todayTx.filter((t) => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
   const lowStock = summary?.lowStockItems || [];
   const expiring = summary?.expiringItems || [];
 
@@ -639,22 +633,11 @@ function Dashboard({ servicesCol, transactionsCol, staffCol, rosterCol, summary,
       {showRoster && !editRoster && <StaffRosterViewSheet rosterCol={rosterCol} onClose={() => setShowRoster(false)} onEdit={canEditRoster(currentUser) ? () => setEditRoster(true) : undefined} />}
       {editRoster && canEditRoster(currentUser) && <ManageRoster rosterCol={rosterCol} staffCol={staffCol} currentUser={currentUser} onClose={() => { setEditRoster(false); setShowRoster(false); }} />}
       <TopBar title={`Good day, ${greetingName(currentUser.name)}`} subtitle={`${currentUser.role} \u00b7 ${summary ? summary.label : ""}`} onSettings={onSettings} />
-      <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 8 }}>
-        {isAdmin
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" value={fmtNaira(summary?.revenue)} sub="this week" />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" value={fmtNaira(todayRevenue)} sub="today" />
-          : <LockedStat icon={<TrendingUp size={15} color={TEAL} />} color={TEAL} label="Revenue" />}
-        {isAdmin
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />
-          : canSeeDailyRevenue
-          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(todayExpense)} sub="today" />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />}
-      </div>
-      <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+      <div style={{ display: "flex", gap: 10, marginTop: 8, marginBottom: 14 }}>
         <Stat icon={<Users size={15} color={RED} />} color={RED} label="New patients" value={summary?.newPatients ?? "\u2014"} sub="this week" />
         <Stat icon={<Package size={15} color={TEAL} />} color={TEAL} label="Low stock" value={lowStock.length} sub="items need reorder" />
       </div>
+      <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
 
       <div style={{ fontSize: 14, fontWeight: 700, color: RED_TEXT, marginBottom: 8 }}>Quick actions</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -675,7 +658,6 @@ function Dashboard({ servicesCol, transactionsCol, staffCol, rosterCol, summary,
         <QuickAction small icon={<Users size={16} />} label="Staff roster" onClick={() => { haptic(); setShowRoster(true); }} tone="ink" />
       </div>
 
-      <AttendanceCard currentUser={currentUser} roster={rosterCol?.data || []} />
     </div>
   );
 }
@@ -820,6 +802,9 @@ export default function App() {
 
   const ready = !!currentUser;
 
+  useEffect(() => { bindSession(currentUser?.id); }, [currentUser?.id]);
+  useEffect(() => watchOtherTabs(), []);
+
   // A screen is built, and its data fetched, the first time it is opened; then it stays.
   const [opened, setOpened] = useState(() => new Set(["dashboard"]));
   const here = showSettings ? [tab, "settings"] : [tab];
@@ -849,6 +834,18 @@ export default function App() {
   const { summary: weekSummary, refresh: refreshSummary } = useSummary("week", 0, ready);
   const waiting = useWaitingRoom(currentUser);
 
+  // Money entered on other phones: fetch it on opening Home or Finance, and keep it fresh there.
+  const refreshMoney = useRef(() => {});
+  refreshMoney.current = () => { transactionsCol.refresh(); reconciliationsCol.refresh(); refreshSummary(); };
+  useEffect(() => {
+    if (!ready || !["dashboard", "finance", "report"].includes(tab)) return undefined;
+    const update = () => { if (document.visibilityState === "visible") refreshMoney.current(); };
+    update();
+    const timer = setInterval(update, 60000);
+    document.addEventListener("visibilitychange", update);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", update); };
+  }, [ready, tab]);
+
   const refreshAllAfterMutation = () => {
     inventoryCol.refresh(); transactionsCol.refresh(); reconciliationsCol.refresh(); refreshSummary();
   };
@@ -863,14 +860,25 @@ export default function App() {
     visitsCol.refresh(); auditCol.refresh(); refreshSummary();
   };
 
-  const handleLogin = (user) => { setSignedOutNotice(""); setCurrentUser(user); };
-  // reason is "left_building" for the automatic sign-out (a button press passes its click event).
-  const handleLogout = useCallback(async (reason) => {
-    const leftBuilding = reason === "left_building";
-    try { await api.post("/api/auth/logout", leftBuilding ? { reason } : {}); } catch { /* best-effort */ }
+  const handleLogin = (user) => { presenceMemory.clear(); setSignedOutNotice(""); setCurrentUser(user); };
+  // reason is "left_building", "app_closed" or "no_location" for an automatic sign-out (a button press passes its click event).
+  const handleLogout = useCallback(async (reason, secondsAgo) => {
+    const automatic = ["left_building", "app_closed", "no_location"].includes(reason);
+    try { await api.post("/api/auth/logout", automatic ? { reason, secondsAgo } : {}); } catch { /* best-effort */ }
     setToken(null); forgetSignedInData(); setCurrentUser(null); setTab("dashboard"); setShowSettings(false);
-    if (leftBuilding) setSignedOutNotice("You were signed out because you left the clinic.");
+    if (automatic) setSignedOutNotice(reason === "no_location" ? "You were signed out because your location could not be read. Turn location on to sign in." : "You were signed out because you left the clinic.");
   }, []);
+
+  // Tells the server the app is still here (see /api/auth/here). Runs in a background tab too.
+  useEffect(() => {
+    if (!currentUser?.id || currentUser.role === "Super Admin") return undefined;
+    const ping = () => { api.post("/api/auth/here", {}).catch(() => {}); };
+    const onShow = () => { if (!document.hidden) ping(); };
+    ping();
+    const timer = setInterval(ping, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", onShow); };
+  }, [currentUser?.id, currentUser?.role]);
 
   const { countdown: geofenceCountdown, locationOff } = useClinicPresence(currentUser, locationsCol, handleLogout);
   const showPresenceBar = geofenceCountdown !== null || locationOff;
@@ -994,7 +1002,7 @@ export default function App() {
           <AlertTriangle size={17} style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>
             {geofenceCountdown === null ? (
-              "Location is off. Please turn it on while you are signed in."
+              "Location is off: you will be signed out in 30 minutes."
             ) : geofenceCountdown === 0 ? (
               "Checking your location before signing you out..."
             ) : (
@@ -1054,8 +1062,8 @@ export default function App() {
           {opened.has("report") && (
             <div hidden={tab !== "report"}>
               {isAdminTier(currentUser.role)
-                ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} />
-                : <Report currentUser={currentUser} ready={ready} />}
+                ? <ExecutiveReports transactions={transactionsCol.data} ready={ready} active={tab === "report"} />
+                : <Report currentUser={currentUser} ready={ready} active={tab === "report"} />}
             </div>
           )}
 

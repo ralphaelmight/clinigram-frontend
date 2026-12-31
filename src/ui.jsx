@@ -269,10 +269,14 @@ function ClinigramWordmarkLight() {
 // When the app was last on screen, kept so a reopened app knows it has been away.
 const LAST_OPEN_KEY = "clinigram_last_open";
 
+const OUTSIDE_KEY = "clinigram_outside_since";
+
 export const presenceMemory = {
   getLastOpen: () => { try { return Number(localStorage.getItem(LAST_OPEN_KEY)) || null; } catch { return null; } },
   setLastOpen: (t) => { try { localStorage.setItem(LAST_OPEN_KEY, String(t)); } catch { /* optional */ } },
-  clear: () => { try { localStorage.removeItem(LAST_OPEN_KEY); } catch { /* optional */ } },
+  getOutsideSince: () => { try { return Number(localStorage.getItem(OUTSIDE_KEY)) || null; } catch { return null; } },
+  setOutsideSince: (t) => { try { if (t) localStorage.setItem(OUTSIDE_KEY, String(t)); else localStorage.removeItem(OUTSIDE_KEY); } catch { /* optional */ } },
+  clear: () => { try { localStorage.removeItem(LAST_OPEN_KEY); localStorage.removeItem(OUTSIDE_KEY); } catch { /* optional */ } },
 };
 
 /* ----------------------------- shared UI bits ----------------------------- */

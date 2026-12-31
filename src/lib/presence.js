@@ -6,22 +6,21 @@
 //   - it takes two such readings, a few seconds apart, to start the countdown;
 //   - when the countdown ends, one more fresh "outside" reading is needed (a phone that has just
 //     woken up must look again before acting);
-//   - if the app has just been reopened after being closed or the phone being locked for a while,
-//     there is no countdown: two "outside" readings sign them out. This depends only on whether
-//     the app was open, never on how long since a good reading: indoors those can be rare.
-// A web app can only look while it is open on screen. It cannot follow anyone while closed.
+//   - a web app can only look while it is open on screen. It cannot follow anyone while closed, so
+//     if it has not been on screen for 30 minutes it looks first: still at the clinic, they stay
+//     signed in; away from it, they are signed out at once;
+//   - no location, no access: a saved sign-in is dropped if the location can't be read when the app
+//     is opened, and after 30 minutes if it is turned off while the app is in use.
 
-export const GRACE_MS = 5 * 60 * 1000;
+export const GRACE_MS = 30 * 60 * 1000; // how long after leaving before sign-out
+export const AWAY_MS = 30 * 60 * 1000; // off screen longer than this, and there is no countdown if they are away
 const CONFIRM_GAP_MS = 10 * 1000; // the two "outside" readings must be at least this far apart
 const CONFIRM_AFTER_MS = 12 * 1000; // when to ask for the second one
 const PENDING_EXPIRES_MS = 2 * 60 * 1000; // a lone "outside" reading older than this is forgotten
-const CLOSED_LONG_MS = 10 * 60 * 1000; // app not on screen for this long counts as "reopened"
-const REOPENED_VALID_MS = 3 * 60 * 1000; // how soon after reopening the no-countdown rule applies
 const FRESH_MS = 60 * 1000; // a reading older than this is ignored
 const LOOK_EVERY_MS = 60 * 1000;
 const LOOK_AGAIN_MS = 20 * 1000; // while waiting for the final reading
-const PRESENT_AGAIN_MS = 10 * 60 * 1000; // a tap counts as "here again" at most this often
-const PRESENT_VALID_MS = 2 * 60 * 1000;
+const FIRST_FIX_MS = 60 * 1000; // how long a slow phone gets to give a first reading
 
 export function distanceMetres(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -39,27 +38,10 @@ export function classify(coords, clinic) {
   return distance - (coords.accuracy || 0) > clinic.radius ? "outside" : "unsure";
 }
 
-// Calls onPresent() when someone is evidently using the app: it was opened, brought back to the
-// screen, or tapped after a while. Timers never count, so a screen nobody touches stays quiet.
-export function watchUse(onPresent, { doc = document, now = Date.now } = {}) {
-  let last = 0;
-  const present = () => { last = now(); onPresent(); };
-  const onVisible = () => { if (doc.visibilityState === "visible") present(); };
-  const onTap = () => { if (now() - last >= PRESENT_AGAIN_MS) present(); };
-  doc.addEventListener("visibilitychange", onVisible);
-  doc.addEventListener("pointerdown", onTap, true);
-  if (doc.visibilityState === "visible") present();
-  return () => {
-    doc.removeEventListener("visibilitychange", onVisible);
-    doc.removeEventListener("pointerdown", onTap, true);
-  };
-}
-
 export function watchPresence({
   clinic, geo, memory,
   onCountdown, // seconds left, 0 while taking the final reading, or null
-  onLeft,
-  onAtClinic, // seen at the clinic while the app is being used
+  onLeft, // (reason, seconds since they left, or since the app was last open)
   onLocationOff, // true when the device refuses to give a location
   doc = document, now = Date.now,
 }) {
@@ -70,24 +52,36 @@ export function watchPresence({
   let ticker = null;
   let confirmTimer = null;
   let lookedAt = 0;
-  let presentAt = null;
   let firstStamp = null;
-  let reopenedAt = null;
   let watchId = null;
   let poll = null;
-  let stopWatchingUse = null;
 
-  // Notes that the app is on screen now, and spots that it hadn't been for a long while.
-  const stillOpen = () => {
-    const t = now();
+  // True after a long time off screen, until a reading shows where they are now.
+  let returning = false;
+  // True while a saved sign-in has not yet had a single reading to back it up.
+  let unverified = !!memory.getLastOpen();
+  let lostAt = null; // when the location stopped being readable
+  let firstFixTimer = null;
+
+  const awayTooLong = () => {
     const before = memory.getLastOpen();
-    if (before && t - before > CLOSED_LONG_MS) reopenedAt = t;
-    memory.setLastOpen(t);
+    return !!before && now() - before > AWAY_MS;
   };
+  const secondsSinceOpen = () => Math.round((now() - memory.getLastOpen()) / 1000);
+  // Notes that the app is on screen now. After a long gap the old time is kept until a reading says
+  // where they are, so that reloading the app cannot skip the check.
+  const stillOpen = () => {
+    if (stopped) return;
+    if (awayTooLong()) {
+      if (!returning) unverified = true;
+      returning = true;
+    }
+    else if (!returning) memory.setLastOpen(now());
+  };
+  // Going off screen notes the time. Coming back checks how long it has been, then looks.
   const onVisibility = () => {
-    // Going off screen: note the time. Coming back: see how long it has been.
-    if (doc.visibilityState === "visible") stillOpen();
-    else memory.setLastOpen(now());
+    stillOpen();
+    if (doc.visibilityState === "visible") look();
   };
 
   const clearOutside = () => {
@@ -97,9 +91,11 @@ export function watchPresence({
     onCountdown(null);
   };
 
-  const leave = () => {
+  const leave = (reason) => {
+    const since = reason === "left_building" ? deadline - GRACE_MS : lostAt ?? memory.getLastOpen() ?? now();
+    const secondsAgo = reason === "app_closed" ? secondsSinceOpen() : Math.round((now() - since) / 1000);
     stop();
-    onLeft();
+    onLeft(reason, secondsAgo);
   };
 
   const tick = () => {
@@ -114,22 +110,23 @@ export function watchPresence({
     if (pos.timestamp && t - pos.timestamp > FRESH_MS) return;
     if (doc.visibilityState === "visible") stillOpen();
     onLocationOff(false);
+    unverified = false;
+    lostAt = null;
+    clearTimeout(firstFixTimer); firstFixTimer = null;
     const where = classify(pos.coords, clinic);
 
     if (where === "inside") {
       clearOutside();
-      reopenedAt = null;
-      if (presentAt !== null && t - presentAt <= PRESENT_VALID_MS) {
-        presentAt = null;
-        onAtClinic({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-      }
+      memory.setOutsideSince(null);
+      returning = false;
+      if (doc.visibilityState === "visible") memory.setLastOpen(now());
       return;
     }
     if (where !== "outside") return;
 
     if (deadline !== null) {
       lastOutsideAt = t;
-      if (t >= deadline) leave();
+      if (t >= deadline) leave("left_building");
       return;
     }
     if (firstOutsideAt === null || t - lastOutsideAt > PENDING_EXPIRES_MS) {
@@ -143,18 +140,36 @@ export function watchPresence({
     if (firstStamp !== null && pos.timestamp === firstStamp) return;
     lastOutsideAt = t;
     if (t - firstOutsideAt < CONFIRM_GAP_MS) return;
+    // Reopened away from the clinic after a long gap: no countdown.
+    if (returning) { leave("app_closed"); return; }
 
-    const justReopened = reopenedAt !== null && t - reopenedAt <= REOPENED_VALID_MS;
-    reopenedAt = null; // only the first decision after reopening
-    if (justReopened) { leave(); return; }
-    deadline = firstOutsideAt + GRACE_MS;
+    // Kept on the device, so that reloading the app does not start the wait again.
+    const since = memory.getOutsideSince() || firstOutsideAt;
+    memory.setOutsideSince(since);
+    deadline = since + GRACE_MS;
     ticker = setInterval(tick, 1000);
     tick();
   };
 
   const onFailure = (err) => {
     // 1 = permission refused, 2 = no position available. A slow reply (3) is nothing to report.
-    if (!stopped && (err?.code === 1 || err?.code === 2)) onLocationOff(true);
+    if (stopped) return;
+    const off = err?.code === 1 || err?.code === 2;
+    // Opening the app without a location: not let in. Refused is final at once; a slow or missing
+    // reading gets a minute and another try, so that poor signal indoors signs nobody out.
+    if (unverified) {
+      if (err?.code === 1) { leave("no_location"); return; }
+      if (firstFixTimer !== null) return;
+      firstFixTimer = setTimeout(() => {
+        firstFixTimer = null;
+        if (unverified && doc.visibilityState === "visible") leave("no_location");
+      }, FIRST_FIX_MS);
+      look(true);
+      return;
+    }
+    if (!off) return;
+    lostAt ??= now();
+    onLocationOff(true);
   };
 
   function look(precise = false) {
@@ -169,18 +184,19 @@ export function watchPresence({
   poll = setInterval(() => {
     if (doc.visibilityState !== "visible") return;
     stillOpen();
+    if (lostAt !== null && now() - lostAt >= GRACE_MS) { leave("no_location"); return; }
     look();
   }, LOOK_EVERY_MS);
-  stopWatchingUse = watchUse(() => { presentAt = now(); look(); }, { doc, now });
+  if (doc.visibilityState === "visible") look();
 
   function stop() {
     if (stopped) return;
     clearOutside();
     stopped = true;
+    clearTimeout(firstFixTimer);
     clearInterval(poll);
     doc.removeEventListener("visibilitychange", onVisibility);
     geo.clearWatch(watchId);
-    stopWatchingUse?.();
   }
 
   return stop;

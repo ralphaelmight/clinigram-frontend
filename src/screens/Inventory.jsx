@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { PackagePlus, History, Package, AlertTriangle, Trash2, Save, CalendarClock, AlertOctagon } from "lucide-react";
+import { ChevronRight, PackagePlus, History, Package, AlertTriangle, Trash2, Save, CalendarClock, AlertOctagon } from "lucide-react";
 import { RED_TEXT, TEAL, MUTE, Sheet, Field, Input, PrimaryButton, FAINT, fmtNaira, fmtDate, EmptyState, RED, TEAL_TEXT, WHITE, INK, SURFACE, SUBTLE, LINE, SHADOW_CHIP, SHADOW_TRACK, UNITS, daysUntil, EXPIRY_WARNING_DAYS, TopBar, Card, FAB, useMore, Select, ToggleRow, GhostButton, ErrorBanner, SearchBar, cleanPhone } from "../ui.jsx";
 import { api } from "../api";
 import { showSaved } from "../lib/tapLock";
@@ -65,6 +65,8 @@ export function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
   const { data: inventory, create, update, remove } = inventoryCol;
   const [tab, setTab] = useState("pharmacy"); // "pharmacy" | "consumables"
   const [query, setQuery] = useState("");
+  const [showExpiring, setShowExpiring] = useState(false);
+  const [showLow, setShowLow] = useState(false);
   const [sheet, setSheet] = useState(null);
   const [showRestockHistory, setShowRestockHistory] = useState(false);
   const [restockFor, setRestockFor] = useState(null);
@@ -161,24 +163,36 @@ export function Inventory({ inventoryCol, restocksCol, currentUser, summary }) {
 
         {expiring.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><CalendarClock size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Expiring soon</div></div>
+            <button type="button" aria-expanded={showExpiring} onClick={() => setShowExpiring((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+              <CalendarClock size={16} color={RED} /><span style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Expiring soon</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 700, color: RED_TEXT }}>{expiring.length}</span>
+              <ChevronRight size={16} color={FAINT} style={{ transform: showExpiring ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            </button>
+            {showExpiring && <div style={{ marginTop: 8 }}>
             {expiring.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
                 <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.daysLeft < 0 ? "Expired: pull from shelf" : `${i.daysLeft}d left`}</span>
               </div>
             ))}
             {expiring.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{expiring.length - 4} more</div>}
+            </div>}
           </Card>
         )}
         {lowStock.length > 0 && (
           <Card style={{ marginBottom: 12, border: `1.5px solid ${RED}33` }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}><AlertTriangle size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Low stock alert</div></div>
+            <button type="button" aria-expanded={showLow} onClick={() => setShowLow((v) => !v)} style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+              <AlertTriangle size={16} color={RED} /><span style={{ fontWeight: 700, fontSize: 13.5, color: RED_TEXT }}>Low stock alert</span>
+              <span style={{ marginLeft: "auto", fontSize: 12, fontWeight: 700, color: RED_TEXT }}>{lowStock.length}</span>
+              <ChevronRight size={16} color={FAINT} style={{ transform: showLow ? "rotate(90deg)" : "none", transition: "transform 0.15s" }} />
+            </button>
+            {showLow && <div style={{ marginTop: 8 }}>
             {lowStock.slice(0, 4).map((i) => (
               <div key={i.id} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", fontSize: 13, borderTop: "1px solid #FBEAEA" }}>
                 <span>{i.name}</span><span style={{ fontWeight: 700, color: RED_TEXT }}>{i.quantity} {i.unit} left</span>
               </div>
             ))}
             {lowStock.length > 4 && <div style={{ fontSize: 12, color: TEAL_TEXT, fontWeight: 700, marginTop: 6 }}>+{lowStock.length - 4} more</div>}
+            </div>}
           </Card>
         )}
         {filtered.length === 0 ? (
