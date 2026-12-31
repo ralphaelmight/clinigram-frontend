@@ -8,7 +8,7 @@ import {
   UserCog, Power, RotateCcw, History,
   FileText, Activity, CalendarClock, PackagePlus, Printer,
   Banknote, Link2, AlertOctagon, Tag, WifiOff, ArrowDownToLine,
-  Type, Contrast, LayoutList, Fingerprint
+  Type, Contrast, LayoutList
 } from "lucide-react";
 import { api, getDeviceCode, setDeviceCode, getToken, setToken, postForBlob, noteSignedOut, checkSignIn } from "./api";
 import { watchPresence, watchUse } from "./lib/presence";
@@ -828,117 +828,23 @@ function CreateAdminScreen({ onDone }) {
   );
 }
 
-/* ── Biometric helpers ─────────────────────────────────────────────────────── */
-const BIO_KEY = (staffId) => `cg_bio_${staffId}`;
+// Older versions kept a copy of the sign-in token for fingerprint sign-in. Remove any still stored.
+try { Object.keys(localStorage).filter((k) => k.startsWith("cg_bio_")).forEach((k) => localStorage.removeItem(k)); } catch { /* storage unavailable */ }
 
-async function isBiometricAvailable() {
-  try {
-    return !!(window.PublicKeyCredential &&
-      await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-  } catch { return false; }
-}
-
-function getBioRecord(staffId) {
-  try { return JSON.parse(localStorage.getItem(BIO_KEY(staffId)) || "null"); } catch { return null; }
-}
-
-function b64ToUint8(b64) {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-}
-function uint8ToB64(buf) {
-  return btoa(String.fromCharCode(...new Uint8Array(buf)));
-}
-
-async function enrollBiometric(staffId, staffName) {
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  const cred = await navigator.credentials.create({
-    publicKey: {
-      challenge,
-      rp: { name: "Clinigram FM", id: window.location.hostname },
-      user: {
-        id: new TextEncoder().encode(staffId),
-        name: staffName,
-        displayName: staffName,
-      },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-      authenticatorSelection: {
-        authenticatorAttachment: "platform",
-        userVerification: "required",
-        residentKey: "preferred",
-      },
-      timeout: 60000,
-    },
-  });
-  const credId = uint8ToB64(cred.rawId);
-  const existing = getBioRecord(staffId) || {};
-  localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...existing, credId }));
-  return credId;
-}
-
-async function triggerBiometric(staffId) {
-  const rec = getBioRecord(staffId);
-  if (!rec?.credId) throw new Error("No biometric enrolled");
-  const challenge = crypto.getRandomValues(new Uint8Array(32));
-  await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      allowCredentials: [{ type: "public-key", id: b64ToUint8(rec.credId) }],
-      userVerification: "required",
-      timeout: 60000,
-    },
-  });
-  return rec.token || null;
-}
-
-function saveBioToken(staffId, token) {
-  const rec = getBioRecord(staffId);
-  if (rec) localStorage.setItem(BIO_KEY(staffId), JSON.stringify({ ...rec, token }));
-}
-
-function removeBioEnrollment(staffId) {
-  localStorage.removeItem(BIO_KEY(staffId));
-}
-/* ─────────────────────────────────────────────────────────────────────────── */
-
-function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
+function UserSelectScreen({ staffList, branch, onPick }) {
   const active = staffList.filter((u) => u.active);
   const [showRoster, setShowRoster] = useState(false);
-  const [bioUser, setBioUser] = useState(null);
-  const [bioError, setBioError] = useState("");
-
-  const handleBioTap = async (u, e) => {
-    e.stopPropagation();
-    haptic();
-    setBioUser(u.id);
-    setBioError("");
-    try {
-      const token = await triggerBiometric(u.id);
-      if (!token) { setBioError("Session expired — sign in with PIN"); setBioUser(null); return; }
-      await onBioLogin(u, token);
-    } catch (err) {
-      setBioError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
-    } finally {
-      setBioUser(null);
-    }
-  };
-
   return (
     <div style={{ minHeight: "100dvh", background: RED, padding: "40px 20px" }}>
       <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}><ClinigramMark size={48} /></div>
       <div style={{ textAlign: "center", color: WHITE, fontWeight: 800, fontSize: 17, marginBottom: 2 }}>Who's on duty?</div>
       <div style={{ textAlign: "center", color: "rgba(255,255,255,0.85)", fontSize: 12.5, marginBottom: 20 }}>Select your name to sign in</div>
       {showRoster && <PublicRosterSheet branch={branch} onClose={() => setShowRoster(false)} />}
-      {bioError && (
-        <div style={{ maxWidth: 360, margin: "-10px auto 12px", textAlign: "center", color: "rgba(255,255,255,0.95)", fontSize: 13, fontWeight: 600, background: "rgba(0,0,0,0.18)", borderRadius: 10, padding: "8px 14px" }}>
-          {bioError}
-        </div>
-      )}
       <div style={{ maxWidth: 360, margin: "0 auto" }}>
         <button type="button" onClick={() => { haptic(); setShowRoster(true); }} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: SURFACE, color: RED_TEXT, border: "none", boxShadow: SHADOW_ON_RED, borderRadius: 999, padding: "12px 14px", marginBottom: 16, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 700 }}>
           <CalendarDays size={17} /> View duty roster
         </button>
         {active.map((u) => {
-          const hasBio = !!getBioRecord(u.id)?.credId;
           return (
             <button key={u.id} onClick={() => onPick(u)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, background: SURFACE, border: "none", borderRadius: 18, padding: "12px 14px", marginBottom: 14, cursor: "pointer", boxShadow: SHADOW_ON_RED }}>
               <Avatar name={u.name} role={u.role} />
@@ -946,13 +852,7 @@ function UserSelectScreen({ staffList, branch, onPick, onBioLogin }) {
                 <div style={{ fontWeight: 700, fontSize: 14.5, color: INK }}>{u.name}</div>
                 <RoleBadge role={u.role} />
               </div>
-              {hasBio ? (
-                <button onClick={(e) => handleBioTap(u, e)} disabled={bioUser === u.id} style={{ background: RED, border: "none", borderRadius: 10, width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, opacity: bioUser === u.id ? 0.6 : 1 }}>
-                  <Fingerprint size={18} color={WHITE} />
-                </button>
-              ) : (
-                <ChevronRight size={17} color={FAINT} />
-              )}
+              <ChevronRight size={17} color={FAINT} />
             </button>
           );
         })}
@@ -966,16 +866,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [bioAvailable, setBioAvailable] = useState(false);
-  const [enrollPrompt, setEnrollPrompt] = useState(false);
-  const [pendingUser, setPendingUser] = useState(null);
   const signingIn = useRef(false);
-
-  const hasBio = !!getBioRecord(user.id)?.credId;
-
-  useEffect(() => {
-    isBiometricAvailable().then(setBioAvailable);
-  }, []);
 
   const getLocation = async () => {
     if (user.role === "Super Admin") return { lat: null, lng: null };
@@ -995,13 +886,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
       const { lat, lng } = await getLocation();
       const r = await api.post("/api/auth/login", { staffId: user.id, pin, lat, lng });
       setToken(r.token);
-      saveBioToken(user.id, r.token);
-      if (bioAvailable && !hasBio) {
-        setPendingUser(r.user);
-        setEnrollPrompt(true);
-      } else {
-        onSuccess(r.user);
-      }
+      onSuccess(r.user);
     } catch (e) {
       setError(e.message); setPin("");
     } finally {
@@ -1010,48 +895,6 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
     }
   };
 
-  const triggerBio = async () => {
-    setBusy(true); setError("");
-    try {
-      const token = await triggerBiometric(user.id);
-      if (!token) { setError("Session expired — sign in with PIN"); setBusy(false); return; }
-      setToken(token);
-      const me = await checkSignIn();
-      saveBioToken(user.id, getToken());
-      onSuccess(me);
-    } catch (err) {
-      setError(err.name === "NotAllowedError" ? "Biometric cancelled" : (err.message || "Biometric failed"));
-      setBusy(false);
-    }
-  };
-
-  const doEnroll = async () => {
-    try {
-      await enrollBiometric(user.id, user.name);
-      saveBioToken(user.id, getToken());
-    } catch { /* user declined or not available — that's fine */ }
-    setEnrollPrompt(false);
-    onSuccess(pendingUser);
-  };
-
-  if (enrollPrompt) {
-    return (
-      <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-        <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center" }}>
-          <div style={{ width: 60, height: 60, borderRadius: 18, background: "#FFF0EF", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 14px" }}>
-            <Fingerprint size={30} color={RED} />
-          </div>
-          <div style={{ fontWeight: 800, fontSize: 16, color: INK, marginBottom: 8 }}>Enable biometric login?</div>
-          <div style={{ fontSize: 13, color: MUTE, lineHeight: 1.5, marginBottom: 20 }}>
-            Sign in next time with Face ID or your fingerprint — no PIN needed.
-          </div>
-          <PrimaryButton onClick={doEnroll} color={RED}><Fingerprint size={15} /> Enable</PrimaryButton>
-          <GhostButton onClick={() => { setEnrollPrompt(false); onSuccess(pendingUser); }} style={{ marginTop: 10, width: "100%" }}>Not now</GhostButton>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div style={{ minHeight: "100dvh", background: RED, display: "flex", alignItems: "center", justifyContent: "center", padding: 24, position: "relative" }}>
       <div style={{ background: SURFACE, borderRadius: 26, padding: 28, width: "100%", maxWidth: 360, textAlign: "center", position: "relative" }}>
@@ -1059,12 +902,7 @@ function PinEntryScreen({ user, onSuccess, onBack }) {
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 10 }}><Avatar name={user.name} role={user.role} size={52} /></div>
         <div style={{ fontWeight: 800, fontSize: 16, color: INK }}>{user.name}</div>
         <div style={{ marginBottom: 16 }}><RoleBadge role={user.role} /></div>
-        {hasBio && (
-          <button onClick={triggerBio} disabled={busy} style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, background: RED, color: WHITE, border: "none", borderRadius: 12, padding: "13px 0", fontSize: 14.5, fontWeight: 700, cursor: "pointer", marginBottom: 16, opacity: busy ? 0.7 : 1 }}>
-            <Fingerprint size={18} /> Use Face ID / Fingerprint
-          </button>
-        )}
-        <Input type="password" inputMode="numeric" maxLength={8} placeholder="Enter your PIN" value={pin} autoFocus={!hasBio}
+        <Input type="password" inputMode="numeric" maxLength={8} placeholder="Enter your PIN" value={pin} autoFocus
           onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(""); }}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
           style={{ textAlign: "center", fontSize: 20, letterSpacing: 6, marginBottom: 10 }} />
@@ -1178,23 +1016,10 @@ function AuthGate({ onLogin }) {
   if (staffList.length === 0) {
     return <CreateAdminScreen onDone={onLogin} />;
   }
-  const handleBioLogin = async (u, token) => {
-    setToken(token);
-    try {
-      const me = await checkSignIn();
-      saveBioToken(u.id, getToken());
-      onLogin(me);
-    } catch (e) {
-      setToken(null);
-      removeBioEnrollment(u.id);
-      setPicked(u);
-    }
-  };
-
   if (picked) {
     return <PinEntryScreen user={picked} onBack={() => setPicked(null)} onSuccess={onLogin} />;
   }
-  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} onBioLogin={handleBioLogin} />;
+  return <UserSelectScreen staffList={staffList} branch={branch} onPick={setPicked} />;
 }
 
 /* ----------------------------- Manage Users (Admin) ----------------------------- */
@@ -2146,7 +1971,9 @@ function Dashboard({ inventoryCol, servicesCol, visitsCol, patientsCol, transact
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />
           : canSeeDailyRevenue
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(todayExpense)} sub="today" />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary?.expenditure)} sub="this week" />}
+          : summary?.expenditure != null
+          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" value={fmtNaira(summary.expenditure)} sub="this week" />
+          : <LockedStat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure" />}
       </div>
       <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
         <Stat icon={<Users size={15} color={RED} />} color={RED} label="New patients" value={summary?.newPatients ?? "\u2014"} sub="this week" />
@@ -3048,7 +2875,9 @@ function Finance({ transactionsCol, patientsCol, servicesCol, reconciliationsCol
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />
           : canSeeDailyRevenue
           ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (today)" value={fmtNaira(todayExpense)} />
-          : <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary?.expenditure)} />}
+          : summary?.expenditure != null
+          ? <Stat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" value={fmtNaira(summary.expenditure)} />
+          : <LockedStat icon={<TrendingDown size={15} color={RED} />} color={RED} label="Expenditure (wk)" />}
       </div>
 
       {canLog && <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
@@ -3685,6 +3514,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
   const isOpen = visit.status === "open";
   const canVisit = can(currentUser, "visits.write");
   const canPay = can(currentUser, "payments.take");
+  const seesMoney = can(currentUser, "money.view");
   const voided = new Set(visit.payments.map((p) => p.reverses_id).filter(Boolean));
 
   return (
@@ -3701,7 +3531,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
             <div key={it.id} style={{ padding: "7px 0", borderTop: `1px solid #ebf4f4` }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <div style={{ fontSize: 13 }}>{it.description} <span style={{ color: FAINT }}>×{it.quantity}</span></div>
-                <div style={{ fontSize: 13 }}>{fmtNaira(it.total_price)}</div>
+                {seesMoney && <div style={{ fontSize: 13 }}>{fmtNaira(it.total_price)}</div>}
               </div>
               {it.recorded_by_name && <div style={{ fontSize: 11, color: FAINT, marginTop: 1 }}>{it.recorded_by_name} ({it.recorded_by_role})</div>}
               {isOpen && canVisit && <VisitItemActions visitId={visitId} item={it} onChanged={async () => { await refresh(); onMutate(); }} />}
@@ -3732,14 +3562,14 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
         </Field>
       )}
 
-      <Card style={{ marginBottom: 12 }}>
+      {seesMoney && <Card style={{ marginBottom: 12 }}>
         <Row label="Total charged" value={fmtNaira(visit.total_amount)} />
         <Row label="Amount paid" value={fmtNaira(visit.amount_paid)} color={TEAL} />
         {Number(visit.discount_amount) > 0 && <Row label="Discount / write-off" value={`−${fmtNaira(visit.discount_amount)}`} color={MUTE} />}
         <Row label="Outstanding balance" value={fmtNaira(visit.outstanding_balance)} color={Number(visit.outstanding_balance) > 0 ? RED : TEAL} bold />
-      </Card>
+      </Card>}
 
-      {isOpen && canPay && (
+      {(isOpen || Number(visit.outstanding_balance) > 0) && canPay && (
         <Field label="Record payment">
           <div style={{ display: "flex", gap: 8 }}>
             <Input aria-label="Payment amount" type="number" min="0" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder="Amount" style={{ flex: 2 }} />
@@ -3783,7 +3613,7 @@ function VisitDetailSheet({ visitId, inventory, services, patients, onClose, onM
             </div>
           ) : (
             <div style={{ fontSize: 12.5, color: MUTE, marginBottom: 10 }}>
-              Has the patient paid in full? Visits should be left open if payment is still expected — you won't be able to add charges or payments after closing.
+              Has the patient paid in full? Visits should be left open if payment is still expected — you won't be able to add charges after closing.
             </div>
           )}
           {Number(visit.outstanding_balance) > 0 && (
@@ -3889,7 +3719,7 @@ function Visits({ visitsCol, patientsCol, inventoryCol, servicesCol, onMutate, c
             <Card key={v.id} flat style={{ marginBottom: 9, cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }} onClickCapture={() => setActiveVisitId(v.id)}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{v.patient_name} <span style={{ fontSize: 11, fontWeight: 700, color: v.status === "open" ? TEAL_TEXT : FAINT, marginLeft: 4 }}>{v.status === "open" ? "OPEN" : "CLOSED"}</span></div>
-                <div style={{ fontSize: 12, color: FAINT }}>{v.hospital_number ? `HN ${v.hospital_number} · ` : "Walk-in · "}{fmtNaira(v.total_amount)}{Number(v.outstanding_balance) > 0 ? ` · ${fmtNaira(v.outstanding_balance)} owed` : ""}</div>
+                <div style={{ fontSize: 12, color: FAINT }}>{v.hospital_number ? `HN ${v.hospital_number} · ` : "Walk-in · "}{can(currentUser, "money.view") ? fmtNaira(v.total_amount) : ""}{Number(v.outstanding_balance) > 0 ? ` · ${fmtNaira(v.outstanding_balance)} owed` : ""}</div>
                 <div style={{ fontSize: 11.5, color: v.status === "open" && dayOf(v.opened_at) !== today ? RED_TEXT : FAINT }}>Opened {dayOf(v.opened_at) === today ? "today" : fmtDate(v.opened_at)}</div>
               </div>
               <ChevronRight size={17} color="#d3e4e4" />
@@ -4414,7 +4244,7 @@ function Report({ currentUser, ready }) {
       <Card style={{ marginBottom: 14 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}><CalendarDays size={16} color={RED} /><div style={{ fontWeight: 700, fontSize: 14, color: RED_TEXT }}>Summary</div></div>
         {isAdmin ? <Row label="Total revenue" value={fmtNaira(summary.revenue)} color={TEAL} /> : <LockedRow label="Total revenue" />}
-        <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} />
+        {summary.expenditure != null ? <Row label="Total expenditure" value={fmtNaira(summary.expenditure)} color={RED} /> : <LockedRow label="Total expenditure" />}
         {isAdmin ? <Row label="Net position" value={fmtNaira(summary.netPosition)} color={summary.netPosition >= 0 ? TEAL : RED} bold /> : <LockedRow label="Net position" />}
         <Row label="New patient folders" value={summary.newPatients} />
         <Row label="Items needing reorder" value={summary.lowStockItems.length} color={summary.lowStockItems.length ? RED : undefined} />
@@ -4597,11 +4427,15 @@ export default function App() {
   const transactionsCol = useApiCollection("/api/transactions", { enabled: ready });
   const patientsCol = useApiCollection("/api/patients", { enabled: ready });
   const familiesCol = useApiCollection("/api/families", { enabled: ready });
-  const restocksCol = useApiCollection("/api/restocks", { enabled: ready });
+  // Lists only one screen needs are fetched the first time that screen is opened, then kept.
+  const opened = useRef(new Set()).current;
+  opened.add(tab);
+  if (showSettings) opened.add("settings");
+  const restocksCol = useApiCollection("/api/restocks", { enabled: ready && opened.has("inventory") });
   const servicesCol = useApiCollection("/api/services", { enabled: ready });
   const visitsCol = useApiCollection("/api/visits", { enabled: ready });
-  const reconciliationsCol = useApiCollection("/api/reconciliations", { enabled: ready });
-  const auditCol = useApiCollection("/api/audit-log", { enabled: ready && isAdminTier(currentUser?.role) });
+  const reconciliationsCol = useApiCollection("/api/reconciliations", { enabled: ready && opened.has("finance") });
+  const auditCol = useApiCollection("/api/audit-log", { enabled: ready && opened.has("settings") && isAdminTier(currentUser?.role) });
   const staffEndpoint = !currentUser ? "/api/staff"
     : currentUser.role === "Super Admin" ? "/api/staff"
     : `/api/staff?location_id=${currentUser.location_id}`;

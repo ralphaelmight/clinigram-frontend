@@ -942,7 +942,7 @@ export function ClinicalSection({ visitId, visitOpen, user, patientId, inventory
                 {n.diagnosis ? <span style={{ color: FAINT, fontWeight: 500 }}> · {n.diagnosis}</span> : null}
               </div>
             </div>
-            {n.status === "draft" && canWrite && visitOpen
+            {n.status === "draft" && n.doctor_id === user.id && canWrite && visitOpen
               ? <Btn small tone="plain" onClick={() => setEditor({ note: n })}>Continue</Btn>
               : <Btn small tone="plain" onClick={() => setViewing(n)}>View</Btn>}
           </div>
